@@ -19,7 +19,7 @@ Make a distributed social network!
 * Ashlesh
 * Haris
 * Kanishk
-* Shamur
+* Sharum
 
 ## Copyright
 
