@@ -12,6 +12,15 @@ Make a distributed social network!
 
 * Choose an OSI approved license, name it here, and copy the license text to a file called `LICENSE`.
 
+## Team members
+
+* Adnan
+* Albert
+* Ashlesh
+* Haris
+* Kanishk
+* Shamur
+
 ## Copyright
 
 The authors claiming copyright, if they wish to be known, can list their names here...
