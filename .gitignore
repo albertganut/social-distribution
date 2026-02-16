@@ -1,0 +1,68 @@
+# .gitignore for Python projects, including Django and Flask
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+*.log
+
+# Virtual environments
+venv/
+env/
+.env/
+.env.*
+
+# Django specific
+*.sqlite3
+db.sqlite3
+/staticfiles/
+media/
+*.pyc
+local_settings.py
+
+# Flask specific
+instance/
+*.db
+*.sqlite
+*.pyc
+
+# IDEs
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# macOS
+.DS_Store
+
+# Heroku
+*.pid
+*.log
+*.cache
+.venv/
+Procfile
+runtime.txt
+*.bak
+*.swp
+*.tmp
+
+# Node / Frontend (if using npm)
+node_modules/
+dist/
+npm-debug.log
+yarn-error.log
+
+# Coverage / testing
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Secrets
+*.pem
+*.key
+*.crt
