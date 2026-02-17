@@ -1,0 +1,32 @@
+{% load markdown_extras %}
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>{{ entry.title }}</title>
+    <style>
+        body { font-family: sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
+        .meta { color: #666; margin-bottom: 20px; }
+    </style>
+</head>
+<body>
+    <a href="{% url 'stream' %}">&larr; Back to Stream</a>
+    
+    <h1>{{ entry.title }}</h1>
+    <div class="meta">
+        By {{ entry.author.username }} <br>
+        Published: {{ entry.published }}
+    </div>
+
+    <hr>
+    
+    <div class="content">
+        {{ entry.content|render_markdown:entry.content_type }}
+
+        {% if entry.content_type == 'image/png;base64' or entry.content_type == 'image/jpeg;base64' %}
+            <br>
+            <img src="{% url 'entry_image' entry.uuid %}" style="max-width:100%">
+        {% endif %}
+    </div>
+</body>
+</html>
