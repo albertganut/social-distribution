@@ -1,0 +1,504 @@
+"""
+API views for CMPUT 404 SocialDistribution specification.
+Implements comment endpoints, inbox, and stream/entries with visibility rules.
+"""
+import json
+import base64
+from datetime import datetime
+from urllib.parse import urlparse
+from django.http import JsonResponse, HttpResponse, HttpResponseNotFound, HttpResponseForbidden, HttpResponseBadRequest
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
+from django.utils import timezone
+from django.core.paginator import Paginator
+from django.db.models import Q
+from django.conf import settings
+import requests
+from .models import Author, Entry, Comment
+
+
+def get_base_url(request):
+    """Get the base URL for constructing FQIDs"""
+    scheme = request.scheme
+    host = request.get_host()
+    return f"{scheme}://{host}"
+
+
+def get_author_fqid(author, request):
+    """Get FQID for an author"""
+    base_url = get_base_url(request)
+    return f"{base_url}/api/authors/{author.id}"
+
+
+def get_entry_fqid(entry, request):
+    """Get FQID for an entry"""
+    if entry.fqid:
+        return entry.fqid
+    base_url = get_base_url(request)
+    return f"{base_url}/api/authors/{entry.author.id}/entries/{entry.uuid}"
+
+
+def get_comment_fqid(comment, request):
+    """Get FQID for a comment"""
+    return comment.id  # Already stored as FQID
+
+
+def serialize_author(author, request):
+    """Serialize author to full author object with FQID"""
+    base_url = get_base_url(request)
+    return {
+        "type": "author",
+        "id": f"{base_url}/api/authors/{author.id}",
+        "url": f"{base_url}/api/authors/{author.id}",
+        "host": request.get_host(),
+        "displayName": author.username,
+        "github": "",
+        "profileImage": ""
+    }
+
+
+def serialize_entry(entry, request):
+    """Serialize entry to API format"""
+    return {
+        "type": "entry",
+        "id": get_entry_fqid(entry, request),
+        "title": entry.title,
+        "description": entry.description,
+        "contentType": entry.content_type,
+        "content": entry.content,
+        "author": serialize_author(entry.author, request),
+        "published": entry.published.isoformat(),
+        "visibility": entry.visibility
+    }
+
+
+def serialize_comment(comment, request):
+    """Serialize comment to API format"""
+    # Get author object
+    if comment.author_id:
+        author_obj = serialize_author(Author.objects.get(id=comment.author_id), request)
+    elif comment.author_object:
+        author_obj = comment.author_object
+    else:
+        # Fallback - construct from FQID
+        author_obj = {
+            "type": "author",
+            "id": comment.author_fqid
+        }
+    
+    return {
+        "type": "comment",
+        "author": author_obj,
+        "comment": comment.comment,
+        "contentType": comment.contentType,
+        "published": comment.published.isoformat(),
+        "id": comment.id,
+        "entry": comment.entry_fqid
+    }
+
+
+def get_authenticated_author(request):
+    """Get authenticated author from request (basic auth or session)"""
+    # TODO: Implement proper authentication
+    # For now, return first author as placeholder
+    return Author.objects.first()
+
+
+def is_local_url(url, request):
+    """Check if URL is local to this node"""
+    base_url = get_base_url(request)
+    return url.startswith(base_url)
+
+
+def forward_to_inbox(comment_obj, target_author_fqid, request):
+    """Forward comment to remote author's inbox"""
+    try:
+        # Parse the target author FQID to get the node URL
+        parsed = urlparse(target_author_fqid)
+        node_base = f"{parsed.scheme}://{parsed.netloc}"
+        inbox_url = f"{node_base}/api/authors/{parsed.path.split('/')[-1]}/inbox"
+        
+        # Forward using HTTP Basic Auth
+        # TODO: Get credentials from settings or author model
+        response = requests.post(
+            inbox_url,
+            json=comment_obj,
+            headers={'Content-Type': 'application/json'},
+            # auth=('username', 'password')  # TODO: Implement proper auth
+            timeout=5
+        )
+        return response.status_code in [200, 201]
+    except Exception as e:
+        print(f"Error forwarding comment to inbox: {e}")
+        return False
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def create_comment(request, author_serial):
+    """
+    POST /api/authors/{AUTHOR_SERIAL}/commented
+    Create a comment on an entry.
+    """
+    try:
+        data = json.loads(request.body)
+        
+        # Validate required fields
+        if data.get("type") != "comment":
+            return JsonResponse({"error": "type must be 'comment'"}, status=400)
+        
+        entry_fqid = data.get("entry")
+        comment_text = data.get("comment")
+        content_type = data.get("contentType", "text/plain")
+        
+        if not entry_fqid or not comment_text:
+            return JsonResponse({"error": "entry and comment are required"}, status=400)
+        
+        if content_type not in [Comment.TEXT_PLAIN, Comment.TEXT_MARKDOWN]:
+            return JsonResponse({"error": "contentType must be 'text/plain' or 'text/markdown'"}, status=400)
+        
+        # Get authenticated author
+        author = get_authenticated_author(request)
+        if not author:
+            return JsonResponse({"error": "Authentication required"}, status=401)
+        
+        # Find the entry
+        entry = None
+        if is_local_url(entry_fqid, request):
+            # Local entry - extract UUID from FQID
+            try:
+                entry_uuid = entry_fqid.split('/')[-1]
+                entry = Entry.objects.get(uuid=entry_uuid)
+            except Entry.DoesNotExist:
+                return JsonResponse({"error": "Entry not found"}, status=404)
+        else:
+            # Remote entry - check if we have it locally
+            entry = Entry.objects.filter(fqid=entry_fqid).first()
+        
+        # Check visibility rules
+        if entry:
+            if entry.visibility == "DELETED":
+                return JsonResponse({"error": "Entry not found"}, status=404)
+            
+            # Visibility rules for commenting:
+            # - PUBLIC → anyone can comment
+            # - UNLISTED → anyone with link can comment (if they have FQID, they can comment)
+            # - FRIENDS → only friends can comment
+            if entry.visibility == "FRIENDS":
+                # Check if author is friend of entry author
+                # TODO: Implement friend checking
+                # For now, only allow if commenting on own entry or if friends
+                if entry.author.id != author.id:
+                    # TODO: Check if author is in entry.author's friends list
+                    # For now, reject if not own entry
+                    return JsonResponse({"error": "Forbidden"}, status=403)
+        else:
+            # Remote entry - we can't check visibility locally
+            # Allow the comment and let the remote node validate
+            pass
+        
+        # Generate comment FQID (must be unique)
+        base_url = get_base_url(request)
+        import uuid as uuid_lib
+        comment_uuid = str(uuid_lib.uuid4())
+        comment_fqid = f"{base_url}/api/authors/{author.id}/comments/{comment_uuid}"
+        
+        # Create comment
+        comment = Comment.objects.create(
+            id=comment_fqid,
+            author_id=author.id,
+            author_fqid=get_author_fqid(author, request),
+            entry_fqid=entry_fqid,
+            entry_local=entry if entry else None,
+            comment=comment_text,
+            contentType=content_type,
+            published=timezone.now()
+        )
+        
+        # Serialize comment for forwarding
+        comment_obj = serialize_comment(comment, request)
+        
+        # Forward to entry author's inbox if entry is local
+        if entry:
+            entry_author_fqid = get_author_fqid(entry.author, request)
+            if entry.author.id != author.id:  # Don't forward to self
+                if is_local_url(entry_author_fqid, request):
+                    # Local author - add to inbox directly
+                    handle_inbox_comment(entry.author, comment_obj, request)
+                else:
+                    # Remote author - forward via HTTP
+                    forward_to_inbox(comment_obj, entry_author_fqid, request)
+        else:
+            # Remote entry - forward to remote node
+            # Extract author FQID from entry FQID or make request
+            # For now, we'll need the entry author info
+            pass
+        
+        return JsonResponse(comment_obj, status=201)
+    
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+def handle_inbox_comment(author, comment_obj, request):
+    """Handle incoming comment in inbox"""
+    comment_id = comment_obj.get("id")
+    entry_fqid = comment_obj.get("entry")
+    
+    # Check if comment already exists (prevent duplicates)
+    if Comment.objects.filter(id=comment_id).exists():
+        return  # Already processed
+    
+    # Validate entry exists
+    entry = None
+    if is_local_url(entry_fqid, request):
+        try:
+            entry_uuid = entry_fqid.split('/')[-1]
+            entry = Entry.objects.get(uuid=entry_uuid)
+        except Entry.DoesNotExist:
+            return  # Entry not found
+    else:
+        entry = Entry.objects.filter(fqid=entry_fqid).first()
+    
+    if not entry or entry.visibility == "DELETED":
+        return  # Entry doesn't exist or is deleted
+    
+    # Store comment
+    author_obj = comment_obj.get("author", {})
+    
+    # Parse published timestamp
+    published_str = comment_obj.get("published")
+    try:
+        if published_str.endswith('Z'):
+            published_str = published_str.replace('Z', '+00:00')
+        published_dt = datetime.fromisoformat(published_str)
+        if published_dt.tzinfo is None:
+            published_dt = timezone.make_aware(published_dt)
+    except (ValueError, AttributeError):
+        published_dt = timezone.now()
+    
+    Comment.objects.create(
+        id=comment_id,
+        author_fqid=author_obj.get("id"),
+        author_object=author_obj,
+        entry_fqid=entry_fqid,
+        entry_local=entry if entry else None,
+        comment=comment_obj.get("comment"),
+        contentType=comment_obj.get("contentType", "text/plain"),
+        published=published_dt
+    )
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def inbox(request, author_serial):
+    """
+    POST /api/authors/{AUTHOR_SERIAL}/inbox
+    Receive items in author's inbox (comments, entries, etc.)
+    """
+    try:
+        data = json.loads(request.body)
+        item_type = data.get("type")
+        
+        # Get author
+        try:
+            author = Author.objects.get(id=author_serial)
+        except Author.DoesNotExist:
+            return JsonResponse({"error": "Author not found"}, status=404)
+        
+        if item_type == "comment":
+            handle_inbox_comment(author, data, request)
+            return JsonResponse({"message": "Comment received"}, status=200)
+        elif item_type == "entry":
+            # TODO: Handle entry in inbox
+            return JsonResponse({"message": "Entry received"}, status=200)
+        else:
+            return JsonResponse({"error": f"Unknown type: {item_type}"}, status=400)
+    
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@require_http_methods(["GET"])
+def get_entry_comments(request, author_serial, entry_serial):
+    """
+    GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
+    Get comments for a specific entry with pagination.
+    """
+    try:
+        # Get entry
+        try:
+            entry = Entry.objects.get(author_id=author_serial, uuid=entry_serial)
+        except Entry.DoesNotExist:
+            return JsonResponse({"error": "Entry not found"}, status=404)
+        
+        # Check visibility
+        author = get_authenticated_author(request)
+        if entry.visibility == "DELETED":
+            return JsonResponse({"error": "Entry not found"}, status=404)
+        
+        if entry.visibility == "FRIENDS" and (not author or entry.author.id != author.id):
+            # TODO: Check if author is friend
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        
+        # Get comments
+        comments = Comment.objects.filter(entry_local=entry).order_by('-published')
+        
+        # Pagination
+        page = int(request.GET.get('page', 1))
+        size = int(request.GET.get('size', 5))
+        
+        paginator = Paginator(comments, size)
+        page_obj = paginator.get_page(page)
+        
+        # Serialize comments
+        comments_data = [serialize_comment(c, request) for c in page_obj]
+        
+        # Build response
+        base_url = get_base_url(request)
+        response = {
+            "type": "comments",
+            "id": f"{base_url}/api/authors/{author_serial}/entries/{entry_serial}/comments",
+            "page_number": page,
+            "size": size,
+            "count": paginator.count,
+            "src": comments_data
+        }
+        
+        return JsonResponse(response)
+    
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@require_http_methods(["GET"])
+def get_entry_comments_by_fqid(request, entry_fqid_encoded):
+    """
+    GET /api/entries/{ENTRY_FQID}/comments
+    Get comments for an entry by FQID with pagination.
+    """
+    try:
+        # Decode FQID (URL might be encoded)
+        from urllib.parse import unquote
+        entry_fqid = unquote(entry_fqid_encoded)
+        
+        # Find entry
+        entry = None
+        if is_local_url(entry_fqid, request):
+            try:
+                entry_uuid = entry_fqid.split('/')[-1]
+                entry = Entry.objects.get(uuid=entry_uuid)
+            except Entry.DoesNotExist:
+                return JsonResponse({"error": "Entry not found"}, status=404)
+        else:
+            entry = Entry.objects.filter(fqid=entry_fqid).first()
+        
+        if not entry or entry.visibility == "DELETED":
+            return JsonResponse({"error": "Entry not found"}, status=404)
+        
+        # Check visibility
+        author = get_authenticated_author(request)
+        if entry.visibility == "FRIENDS" and (not author or entry.author.id != author.id):
+            # TODO: Check if author is friend
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        
+        # Get comments
+        comments = Comment.objects.filter(entry_fqid=entry_fqid).order_by('-published')
+        
+        # Pagination
+        page = int(request.GET.get('page', 1))
+        size = int(request.GET.get('size', 5))
+        
+        paginator = Paginator(comments, size)
+        page_obj = paginator.get_page(page)
+        
+        # Serialize comments
+        comments_data = [serialize_comment(c, request) for c in page_obj]
+        
+        # Build response
+        base_url = get_base_url(request)
+        response = {
+            "type": "comments",
+            "id": f"{base_url}/api/entries/{entry_fqid_encoded}/comments",
+            "page_number": page,
+            "size": size,
+            "count": paginator.count,
+            "src": comments_data
+        }
+        
+        return JsonResponse(response)
+    
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@require_http_methods(["GET"])
+def stream_api(request):
+    """
+    GET /api/stream
+    Get stream of entries with visibility rules.
+    Author can always see their own entries (except DELETED).
+    """
+    author = get_authenticated_author(request)
+    
+    if author:
+        # Author can see:
+        # - All PUBLIC entries
+        # - All UNLISTED entries from authors they follow (TODO: implement follow)
+        # - All FRIENDS entries from friends (TODO: implement friends)
+        # - All their own entries (except DELETED)
+        entries = Entry.objects.filter(
+            Q(visibility="PUBLIC") |
+            Q(visibility="UNLISTED") |  # TODO: Filter by followed authors
+            Q(visibility="FRIENDS") |   # TODO: Filter by friends
+            Q(author=author)  # Own entries
+        ).exclude(visibility="DELETED").order_by('-published')
+    else:
+        # Not authenticated - only PUBLIC
+        entries = Entry.objects.filter(visibility="PUBLIC").exclude(visibility="DELETED").order_by('-published')
+    
+    # Serialize entries
+    entries_data = [serialize_entry(e, request) for e in entries]
+    
+    return JsonResponse({
+        "type": "stream",
+        "items": entries_data
+    }, safe=False)
+
+
+@require_http_methods(["GET"])
+def author_entries_api(request, author_serial):
+    """
+    GET /api/authors/{AUTHOR_SERIAL}/entries
+    Get entries for an author with visibility rules.
+    If authenticated as that author, return all except DELETED.
+    If not authenticated, only PUBLIC entries.
+    """
+    try:
+        author = Author.objects.get(id=author_serial)
+    except Author.DoesNotExist:
+        return JsonResponse({"error": "Author not found"}, status=404)
+    
+    authenticated_author = get_authenticated_author(request)
+    
+    # Check if viewing own entries
+    is_own_entries = authenticated_author and authenticated_author.id == author.id
+    
+    if is_own_entries:
+        # Return all entries except DELETED
+        entries = Entry.objects.filter(author=author).exclude(visibility="DELETED").order_by('-published')
+    else:
+        # Only PUBLIC entries
+        entries = Entry.objects.filter(author=author, visibility="PUBLIC").order_by('-published')
+    
+    # Serialize entries
+    entries_data = [serialize_entry(e, request) for e in entries]
+    
+    return JsonResponse({
+        "type": "entries",
+        "items": entries_data
+    }, safe=False)
