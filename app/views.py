@@ -9,7 +9,7 @@ def create_entry(request):
     #temp placeholder: get first author or create stub
     current_author = Author.objects.first() 
     if not current_author:
-        current_author = Author.objects.create(username="test_user")
+        current_author = Author.objects.create(display_name="test_user")
 
     if request.method == 'POST':
         form = EntryForm(request.POST, request.FILES)
