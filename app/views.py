@@ -23,10 +23,10 @@ def create_entry(request):
     
     return render(request, 'create_entry.html', {'form': form})
 
-#story #28: view stream (public entries only)
+#story #28: view stream story #21: Stream shows all posts except deleted 
 def stream_view(request):
-    #filtering out deleted (#62) and keep only public (#28)
-    entries = Entry.objects.exclude(visibility='DELETED').filter(visibility='PUBLIC').order_by('-published')
+    #filtering out deleted (#62) 
+    entries = Entry.objects.exclude(visibility='DELETED').order_by('-published')
     return render(request, 'stream.html', {'entries': entries})
 
 #story #29: link to entry
