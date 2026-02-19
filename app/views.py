@@ -26,7 +26,7 @@ def create_entry(request):
 #story #28: view stream (public entries only)
 def stream_view(request):
     #filtering out deleted (#62) and keep only public (#28)
-    entries = Entry.objects.filter(is_deleted=False, visibility='PUBLIC').order_by('-published')
+    entries = Entry.objects.exclude(visibility='DELETED').filter(visibility='PUBLIC').order_by('-published')
     return render(request, 'stream.html', {'entries': entries})
 
 #story #29: link to entry
@@ -34,7 +34,7 @@ def entry_detail(request, pk):
     entry = get_object_or_404(Entry, pk=pk)
     
     #story #62: don't show deleted entries
-    if entry.is_deleted:
+    if entry.visibility == 'DELETED':
          return HttpResponseForbidden("entry deleted")
          
     return render(request, 'entry_detail.html', {'entry': entry})
@@ -44,7 +44,7 @@ def entry_detail(request, pk):
 def entry_image(request, pk):
     entry = get_object_or_404(Entry, pk=pk)
     
-    if entry.is_deleted:
+    if entry.visibility == 'DELETED':
         return HttpResponseForbidden()
         
     #check if it is actually an image

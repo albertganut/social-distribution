@@ -30,10 +30,12 @@ class Entry(models.Model):
         ('PUBLIC', 'Public'),
         ('FRIENDS', 'Friends-Only'),
         ('UNLISTED', 'Unlisted'),
+        ('DELETED', 'Deleted'),
     ]
 
     #ids
     uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    fqid = models.URLField(max_length=500, unique=True, blank=True, null=True, help_text="Fully qualified ID for remote entries")
     author = models.ForeignKey(Author, on_delete=models.CASCADE, related_name='entries')
     
     #story #9 & #13: fields for sharing entries and commonmark
@@ -48,7 +50,7 @@ class Entry(models.Model):
     #story #29 & #62: metadata and soft delete
     published = models.DateTimeField(default=timezone.now)
     visibility = models.CharField(max_length=20, choices=VISIBILITY_CHOICES, default='PUBLIC')
-    is_deleted = models.BooleanField(default=False)
+    is_deleted = models.BooleanField(default=False)  # Deprecated: use visibility='DELETED' instead
 
     def save(self, *args, **kwargs):
         #story #15: auto-converting uploaded image to base64 string
@@ -72,3 +74,46 @@ class Entry(models.Model):
 
     def __str__(self):
         return f"{self.title} by {self.author.username}"
+
+
+class Comment(models.Model):
+    """
+    Comment model following CMPUT 404 SocialDistribution specification.
+    Fields match exact specification:
+    - type = "comment"
+    - author = full author object (including id as FQID)
+    - comment = string
+    - contentType = "text/plain" or "text/markdown"
+    - published = ISO 8601 timestamp
+    - id = FQID of the comment
+    - entry = FQID of the entry being commented on
+    """
+    TEXT_PLAIN = 'text/plain'
+    TEXT_MARKDOWN = 'text/markdown'
+    
+    CONTENT_TYPES = [
+        (TEXT_PLAIN, 'Plain Text'),
+        (TEXT_MARKDOWN, 'Markdown'),
+    ]
+    
+    # FQID - fully qualified ID (URL) for the comment
+    id = models.URLField(primary_key=True, max_length=500, help_text="Fully qualified ID (FQID) of the comment")
+    
+    # Author - full author object stored as JSON or reference
+    # For local authors, we'll store a reference; for remote, we'll store the full object
+    author_id = models.UUIDField(null=True, blank=True, help_text="Local author UUID if comment is from local author")
+    author_fqid = models.URLField(max_length=500, null=True, blank=True, help_text="FQID of author if remote")
+    author_object = models.JSONField(null=True, blank=True, help_text="Full author object for remote authors")
+    
+    # Entry FQID - stores the FQID of the entry being commented on
+    entry_fqid = models.URLField(max_length=500, db_index=True, help_text="FQID of the entry being commented on")
+    entry_local = models.ForeignKey(Entry, on_delete=models.CASCADE, null=True, blank=True, related_name='comments', help_text="Local entry reference if entry exists locally")
+    comment = models.TextField(help_text="The comment text")
+    contentType = models.CharField(max_length=20, choices=CONTENT_TYPES, default=TEXT_PLAIN)
+    published = models.DateTimeField(default=timezone.now, db_index=True)
+    
+    class Meta:
+        ordering = ['-published'] 
+    
+    def __str__(self):
+        return f"Comment on {self.entry_fqid} by {self.author_fqid or self.author_id}"

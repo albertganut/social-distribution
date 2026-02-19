@@ -1,5 +1,6 @@
-from django.urls import path
+from django.urls import path, re_path
 from . import views
+from . import api_views
 
 urlpatterns = [
     #story #28: home stream
@@ -13,4 +14,23 @@ urlpatterns = [
     
     #story #49:image hosting endpoint
     path('entry/<uuid:pk>/image/', views.entry_image, name='entry_image'),
+    
+    # API endpoints for comments and inbox
+    # POST /api/authors/{AUTHOR_SERIAL}/commented
+    path('api/authors/<uuid:author_serial>/commented', api_views.create_comment, name='create_comment'),
+    
+    # POST /api/authors/{AUTHOR_SERIAL}/inbox
+    path('api/authors/<uuid:author_serial>/inbox', api_views.inbox, name='inbox'),
+    
+    # GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments', api_views.get_entry_comments, name='entry_comments'),
+    
+    # GET /api/entries/{ENTRY_FQID}/comments (FQID can contain slashes, so use re_path)
+    re_path(r'^api/entries/(?P<entry_fqid_encoded>.+)/comments$', api_views.get_entry_comments_by_fqid, name='entry_comments_by_fqid'),
+    
+    # GET /api/stream
+    path('api/stream', api_views.stream_api, name='stream_api'),
+    
+    # GET /api/authors/{AUTHOR_SERIAL}/entries
+    path('api/authors/<uuid:author_serial>/entries', api_views.author_entries_api, name='author_entries_api'),
 ]
