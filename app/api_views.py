@@ -51,7 +51,7 @@ def serialize_author(author, request):
         "id": f"{base_url}/api/authors/{author.id}",
         "url": f"{base_url}/api/authors/{author.id}",
         "host": request.get_host(),
-        "displayName": author.username,
+        "displayName": author.display_name,
         "github": "",
         "profileImage": ""
     }
