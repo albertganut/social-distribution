@@ -3,10 +3,15 @@ import base64
 from django.db import models
 from django.utils import timezone
 
-#placeholder
 class Author(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     username = models.CharField(max_length=100)
+    fqid = models.URLField(max_length=500, unique=True, null=True, blank=True)
+    host = models.URLField(max_length=200, blank=True)
+    display_name = models.CharField(max_length=100, blank=True)
+    github = models.URLField(blank=True)
+    profile_image = models.URLField(blank=True)
+    web = models.URLField(max_length=500, blank=True)
     #stub for display
     def __str__(self): return self.username
 
