@@ -29,6 +29,11 @@ def stream_view(request):
     entries = Entry.objects.exclude(visibility='DELETED').order_by('-published')
     return render(request, 'stream.html', {'entries': entries})
 
+#story 35: authors can view PUBLIC entries
+def public_stream_view(request):
+    entries = Entry.objects.filter(visibility='PUBLIC').order_by('-published')
+    return render(request, 'public_stream_view.html', {'entries': entries})
+
 #story #29: link to entry
 def entry_detail(request, pk):
     entry = get_object_or_404(Entry, pk=pk)

@@ -8,6 +8,9 @@ urlpatterns = [
     
     #story #9: create a post
     path('create/', views.create_entry, name='create_entry'),
+
+    #story 35: public stream
+    path('public/', views.public_stream_view, name='public_stream_view'),
     
     #story #29: view single post
     path('entry/<uuid:pk>/', views.entry_detail, name='entry_detail'),
