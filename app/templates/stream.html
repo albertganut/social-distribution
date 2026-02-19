@@ -21,7 +21,7 @@
         <div class="entry">
             <h2><a href="{% url 'entry_detail' entry.uuid %}">{{ entry.title }}</a></h2>
             <div class="meta">
-                By {{ entry.author.username }} | {{ entry.published }} | {{ entry.visibility }}
+                By <a href="{% url 'author_profile' entry.author.id %}">{{ entry.author.username }}</a> | {{ entry.published }} | {{ entry.visibility }}
             </div>
             
             <div class="content">
