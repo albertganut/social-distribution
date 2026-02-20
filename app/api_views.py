@@ -42,18 +42,24 @@ def get_comment_fqid(comment, request):
     """Get FQID for a comment"""
     return comment.id  # Already stored as FQID
 
-
 def serialize_author(author, request):
-    """Serialize author to full author object with FQID"""
+    """
+    Serialize author to API format
+    """
+    # use stored fqid if available, else it goes back to dynamic for old data
     base_url = get_base_url(request)
+    fqid = author.fqid or f"{base_url}/api/authors/{author.id}"
+    web  = author.web or fqid
+    host = author.host or f"{base_url}/api"
+
     return {
         "type": "author",
-        "id": f"{base_url}/api/authors/{author.id}",
-        "url": f"{base_url}/api/authors/{author.id}",
-        "host": request.get_host(),
-        "displayName": author.username,
-        "github": "",
-        "profileImage": ""
+        "id": fqid,
+        "host": host,
+        "displayName": author.display_name or author.username, # tries to use display name, but falls back to username if not set
+        "github": author.github,
+        "profileImage": author.profile_image,
+        "web": web,
     }
 
 
@@ -502,3 +508,39 @@ def author_entries_api(request, author_serial):
         "type": "entries",
         "items": entries_data
     }, safe=False)
+
+@require_http_methods(["GET"])
+def authors_list(request):
+    """
+    GET /api/authors
+    Returns a JSON list of all authors on this node
+    """
+
+    authors = Author.objects.all() # get all the authors from the DB
+
+    items = []
+    
+    for a in authors:
+        items.append(serialize_author(a, request))
+
+    # serializes and returns a list of JSON objects
+    return JsonResponse({
+        "type": "authors",
+        "items": items
+    })
+
+@require_http_methods(["GET"])
+def author_detail(request, author_serial):
+    """
+    GET /api/authors/{AUTHOR_SERIAL}
+    Returns the JSON object for a specific author, or 404 if not found
+    """
+
+    # tries to get the author from the DB, returns 404 if not found
+    try:
+        author = Author.objects.get(id = author_serial)
+    except Author.DoesNotExist:
+        return JsonResponse({"error": "Author not found"}, status = 404)
+    
+    return JsonResponse(serialize_author(author, request)) # if found, serialize and return the author object as JSON
+
