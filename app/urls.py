@@ -8,12 +8,18 @@ urlpatterns = [
     
     #story #9: create a post
     path('create/', views.create_entry, name='create_entry'),
+
+    #story 35: public stream
+    path('public/', views.public_stream_view, name='public_stream_view'),
     
     #story #29: view single post
     path('entry/<uuid:pk>/', views.entry_detail, name='entry_detail'),
     
     #story #49:image hosting endpoint
     path('entry/<uuid:pk>/image/', views.entry_image, name='entry_image'),
+
+    # GET /authors/<uuid:author_serial>/ - author profile page
+    path('authors/<uuid:author_serial>/', views.author_web, name='author_web'),
     
     # API endpoints for comments and inbox
     # POST /api/authors/{AUTHOR_SERIAL}/commented

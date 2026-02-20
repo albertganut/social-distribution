@@ -23,11 +23,16 @@ def create_entry(request):
     
     return render(request, 'create_entry.html', {'form': form})
 
-#story #28: view stream (public entries only)
+#story #28: view stream story #21: Stream shows all posts except deleted 
 def stream_view(request):
-    #filtering out deleted (#62) and keep only public (#28)
-    entries = Entry.objects.exclude(visibility='DELETED').filter(visibility='PUBLIC').order_by('-published')
+    #filtering out deleted (#62) 
+    entries = Entry.objects.exclude(visibility='DELETED').order_by('-published')
     return render(request, 'stream.html', {'entries': entries})
+
+#story 35: authors can view PUBLIC entries
+def public_stream_view(request):
+    entries = Entry.objects.filter(visibility='PUBLIC').order_by('-published')
+    return render(request, 'public_stream_view.html', {'entries': entries})
 
 #story #29: link to entry
 def entry_detail(request, pk):
@@ -59,3 +64,7 @@ def entry_image(request, pk):
             pass
             
     return HttpResponse("not an image", status=404)
+
+def author_web(request, author_serial):
+    author = get_object_or_404(Author, id=author_serial)
+    return render(request, "author_profile.html", {"author": author})

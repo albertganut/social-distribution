@@ -49,7 +49,7 @@ def serialize_author(author, request):
     return {
         "type": "author",
         "id": f"{base_url}/api/authors/{author.id}",
-        "url": f"{base_url}/api/authors/{author.id}",
+        "web": f"{base_url}/authors/{author.id}",
         "host": request.get_host(),
         "displayName": author.display_name,
         "github": "",
