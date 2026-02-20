@@ -21,12 +21,14 @@
         <div class="entry">
             <h2><a href="{% url 'entry_detail' entry.uuid %}">{{ entry.title }}</a></h2>
             <div class="meta">
-                By <a href="{% url 'author_profile' entry.author.id %}">{{ entry.author.username }}</a> | {{ entry.published }} | {{ entry.visibility }}
+                <span class="author">
+                    By <a href="{% url 'author_profile' entry.author.id %}">{{ entry.author.display_name|default:entry.author.username }}</a>
+                </span>
+                <span class="date">{{ entry.published }}</span>
+                <span class="visibility">{{ entry.visibility }}</span>
             </div>
-            
             <div class="content">
                 {{ entry.content|render_markdown:entry.content_type }}
-                
                 {% if entry.content_type == 'image/png;base64' or entry.content_type == 'image/jpeg;base64' %}
                     <br>
                     <img src="{% url 'entry_image' entry.uuid %}" alt="Entry Image">

@@ -10,7 +10,8 @@ def create_entry(request):
     current_author = Author.objects.first() 
     if not current_author:
         current_author = Author.objects.create(username="test_user")
-        assign_author_urls(current_author, request) # assign the FQID, host, and web URLs for the new author based on the current request
+    if not current_author.host: # if the Author doesn't have URLs assigned yet, assign them based on the current request
+        assign_author_urls(current_author, request)
 
     if request.method == 'POST':
         form = EntryForm(request.POST, request.FILES)
@@ -24,11 +25,16 @@ def create_entry(request):
     
     return render(request, 'create_entry.html', {'form': form})
 
-#story #28: view stream (public entries only)
+#story #28: view stream story #21: Stream shows all posts except deleted 
 def stream_view(request):
-    #filtering out deleted (#62) and keep only public (#28)
-    entries = Entry.objects.exclude(visibility='DELETED').filter(visibility='PUBLIC').order_by('-published')
+    #filtering out deleted (#62) 
+    entries = Entry.objects.exclude(visibility='DELETED').order_by('-published')
     return render(request, 'stream.html', {'entries': entries})
+
+#story 35: authors can view PUBLIC entries
+def public_stream_view(request):
+    entries = Entry.objects.filter(visibility='PUBLIC').order_by('-published')
+    return render(request, 'public_stream_view.html', {'entries': entries})
 
 #story #29: link to entry
 def entry_detail(request, pk):
@@ -70,7 +76,7 @@ def assign_author_urls(author, request):
     base = f"{request.scheme}://{request.get_host()}" # gets the base URL like "http://localhost:8000"
 
     author.fqid = f"{base}/api/authors/{author.id}"
-    author.host = f"{base}/api"
+    author.host = f"{base}/api/"
     author.web = f"{base}/authors/{author.id}"
 
     author.save() # save to DB 

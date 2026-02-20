@@ -6,15 +6,20 @@ from django.utils import timezone
 class Author(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     username = models.CharField(max_length=100)
-    fqid = models.URLField(max_length=500, unique=True, null=True, blank=True)
-    host = models.URLField(max_length=200, blank=True) # stores the API base URL of the Author's node 
-    display_name = models.CharField(max_length=100, blank=True) # starts blank and gets filled in if the Author adds anything
-    github = models.URLField(blank=True) # starts blank and gets filled in if the Author adds anything
-    profile_image = models.URLField(blank=True) # starts blank and gets filled in if the Author adds anything
-    web = models.URLField(max_length=500, blank=True) # stores the Author's HTML profile URL 
-    #stub for display
-    def __str__(self): return self.username
 
+    fqid = models.URLField(max_length = 500, unique = True, null = True, blank = True)
+    host = models.URLField(max_length = 500, blank = True, null = True) # stores the API base URL of the Author's node 
+    web = models.URLField(max_length = 500, blank = True, null = True) # starts blank and gets filled in if the Author adds anything
+    github = models.URLField(max_length = 500, blank = True, null=  True) # starts blank and gets filled in if the Author adds anything
+    display_name = models.CharField(max_length = 100, null = True, blank = True) # starts blank and gets filled in if the Author adds anything
+    profile_image = models.URLField(max_length = 500, blank = True, null = True) # stores the Author's HTML profile URL 
+
+    def save(self, *args, **kwargs):
+        if not self.fqid and self.host:
+            self.fqid = f"{self.host}authors/{self.id}" 
+        super().save(*args, **kwargs)
+
+    def __str__(self): return self.username
 class Entry(models.Model):
     #constants for content types
     TEXT_MARKDOWN = 'text/markdown'
