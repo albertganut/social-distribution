@@ -17,6 +17,9 @@ urlpatterns = [
     
     #story #49:image hosting endpoint
     path('entry/<uuid:pk>/image/', views.entry_image, name='entry_image'),
+
+    # GET /authors/<uuid:author_serial>/ - author profile page
+    path('authors/<uuid:author_serial>/', views.author_web, name='author_web'),
     
     # API endpoints for comments and inbox
     # POST /api/authors/{AUTHOR_SERIAL}/commented

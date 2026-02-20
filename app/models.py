@@ -5,7 +5,7 @@ from django.utils import timezone
 
 #placeholder
 class Author(models.Model):
-    uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     fqid = models.URLField(max_length=500, unique=True, null=True, blank=True)
 
     host = models.URLField(max_length=500, blank=True, null=True)
@@ -20,7 +20,6 @@ class Author(models.Model):
             self.fqid = f"{self.host}authors/{self.uuid}" # dynamically set the fqid, since its just host + local id
         
         super().save(*args, **kwargs)
-
 
     def __str__(self):
         return f"{self.display_name}"

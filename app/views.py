@@ -64,3 +64,7 @@ def entry_image(request, pk):
             pass
             
     return HttpResponse("not an image", status=404)
+
+def author_web(request, author_serial):
+    author = get_object_or_404(Author, id=author_serial)
+    return render(request, "author_profile.html", {"author": author})
