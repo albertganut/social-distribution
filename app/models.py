@@ -3,27 +3,23 @@ import base64
 from django.db import models
 from django.utils import timezone
 
-#placeholder
 class Author(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    fqid = models.URLField(max_length=500, unique=True, null=True, blank=True)
+    username = models.CharField(max_length=100)
 
-    host = models.URLField(max_length=500, blank=True, null=True)
-    web = models.URLField(max_length=500, blank=True, null=True)
-    github = models.URLField(max_length=500, blank=True, null=True)
+    fqid = models.URLField(max_length = 500, unique = True, null = True, blank = True)
+    host = models.URLField(max_length = 500, blank = True, null = True) # stores the API base URL of the Author's node 
+    web = models.URLField(max_length = 500, blank = True, null = True) # starts blank and gets filled in if the Author adds anything
+    github = models.URLField(max_length = 500, blank = True, null=  True) # starts blank and gets filled in if the Author adds anything
+    display_name = models.CharField(max_length = 100, null = True, blank = True) # starts blank and gets filled in if the Author adds anything
+    profile_image = models.URLField(max_length = 500, blank = True, null = True) # stores the Author's HTML profile URL 
 
-    display_name = models.CharField(max_length=100, null=True)
-    profile_image = models.URLField(max_length=500, blank=True, null=True) # unless we are storing another way
-    
     def save(self, *args, **kwargs):
         if not self.fqid and self.host:
-            self.fqid = f"{self.host}authors/{self.uuid}" # dynamically set the fqid, since its just host + local id
-        
+            self.fqid = f"{self.host}authors/{self.id}" 
         super().save(*args, **kwargs)
 
-    def __str__(self):
-        return f"{self.display_name}"
-
+    def __str__(self): return self.username
 class Entry(models.Model):
     #constants for content types
     TEXT_MARKDOWN = 'text/markdown'
@@ -86,11 +82,8 @@ class Entry(models.Model):
         
         super().save(*args, **kwargs)
 
-    class Meta:
-        verbose_name_plural = "Entries"
-    
     def __str__(self):
-        return f"{self.title} by {self.author.display_name}"
+        return f"{self.title} by {self.author.username}"
 
 
 class Comment(models.Model):

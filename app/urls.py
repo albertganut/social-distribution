@@ -17,9 +17,6 @@ urlpatterns = [
     
     #story #49:image hosting endpoint
     path('entry/<uuid:pk>/image/', views.entry_image, name='entry_image'),
-
-    # GET /authors/<uuid:author_serial>/ - author profile page
-    path('authors/<uuid:author_serial>/', views.author_web, name='author_web'),
     
     # API endpoints for comments and inbox
     # POST /api/authors/{AUTHOR_SERIAL}/commented
@@ -39,4 +36,13 @@ urlpatterns = [
     
     # GET /api/authors/{AUTHOR_SERIAL}/entries
     path('api/authors/<uuid:author_serial>/entries', api_views.author_entries_api, name='author_entries_api'),
+
+    # GET/POST collection of authors (API)
+    path("api/authors/", api_views.authors_list, name = "authors_list"),
+
+    # GET a single author by UUID 
+    path("api/authors/<uuid:author_serial>/", api_views.author_detail, name = "author_detail"),
+
+    # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
+    path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
 ]

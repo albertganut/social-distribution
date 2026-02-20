@@ -6,10 +6,12 @@ from .forms import EntryForm
 
 #story #9: make entries
 def create_entry(request):
-    #temp placeholder: get first author or create stub
+
     current_author = Author.objects.first() 
     if not current_author:
-        current_author = Author.objects.create(display_name="test_user")
+        current_author = Author.objects.create(username="test_user")
+    if not current_author.host: # if the Author doesn't have URLs assigned yet, assign them based on the current request
+        assign_author_urls(current_author, request)
 
     if request.method == 'POST':
         form = EntryForm(request.POST, request.FILES)
@@ -65,6 +67,29 @@ def entry_image(request, pk):
             
     return HttpResponse("not an image", status=404)
 
-def author_web(request, author_serial):
-    author = get_object_or_404(Author, id=author_serial)
-    return render(request, "author_profile.html", {"author": author})
+def assign_author_urls(author, request):
+    """
+    Assigns the FQID, host, and web fields for an Author based on the current request.
+    Used when creating a new Author to ensure their URLs are properly set up for the API
+    """
+
+    base = f"{request.scheme}://{request.get_host()}" # gets the base URL like "http://localhost:8000"
+
+    author.fqid = f"{base}/api/authors/{author.id}"
+    author.host = f"{base}/api/"
+    author.web = f"{base}/authors/{author.id}"
+
+    author.save() # save to DB 
+
+def author_profile(request, author_serial):
+    """
+    Displays an Author's profile page with their public entries. 
+    The author is identified by their UUID.
+    """
+    author = get_object_or_404(Author, id = author_serial)
+    entries = Entry.objects.filter(author = author, visibility="PUBLIC").order_by("-published")
+    
+    return render(request, "author_profile.html", {
+        "author": author,
+        "entries": entries
+    })

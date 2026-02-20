@@ -1,60 +1,42 @@
-{% load static %}
 {% load markdown_extras %}
 
 <!DOCTYPE html>
 <html>
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Social Distribution (Stream)</title>
-    
-    <!-- Link to the CSS file for styling -->
-    <link rel="stylesheet" href="/static/css/stream.css">
+    <title>Social Distribution</title>
+    <style>
+        body { font-family: sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
+        .entry { border: 1px solid #ccc; padding: 15px; margin-bottom: 20px; border-radius: 8px; }
+        .meta { color: #666; font-size: 0.9em; }
+        img { max-width: 100%; }
+        .btn { display: inline-block; padding: 10px 20px; background: #007bff; color: white; text-decoration: none; border-radius: 5px; }
+    </style>
 </head>
-
 <body>
-    <div class="container">
-        <header class="stream-header">
-            <h1>Stream</h1>
-            <div class="header-actions">
-            <a href="{% url 'create_entry' %}" class="btn">Create New Post</a>
-            <a href="{% url 'public_stream_view' %}" class="btn">View Public Stream</a>
-            </div>
-        </header>
+    <h1>Stream</h1>
+    <a href="{% url 'create_entry' %}" class="btn">Create New Post</a>
     <hr>
 
     {% for entry in entries %}
-    <article class="entry">
-        <div class="entry-card">
-            <h2>
-                <a href="{% url 'entry_detail' entry.uuid %}">{{ entry.title }}</a>
-            </h2>
+        <div class="entry">
+            <h2><a href="{% url 'entry_detail' entry.uuid %}">{{ entry.title }}</a></h2>
             <div class="meta">
                 <span class="author">
-                By {{ entry.author.display_name }} 
+                    By <a href="{% url 'author_profile' entry.author.id %}">{{ entry.author.display_name|default:entry.author.username }}</a>
                 </span>
-                <span class="date">
-                    {{ entry.published }}
-                </span>
-                <span class="visibility">
-                    {{ entry.visibility }}
-                </span>
+                <span class="date">{{ entry.published }}</span>
+                <span class="visibility">{{ entry.visibility }}</span>
             </div>
-        </div>
-            
-            <div class="entry-content">
+            <div class="content">
                 {{ entry.content|render_markdown:entry.content_type }}
-                
-                {% if entry.content_type == 'image/png;base64' or entry.content_type == 'image/jpeg;base64' %}                    <br>
+                {% if entry.content_type == 'image/png;base64' or entry.content_type == 'image/jpeg;base64' %}
+                    <br>
                     <img src="{% url 'entry_image' entry.uuid %}" alt="Entry Image">
                 {% endif %}
             </div>
-    </article>
+        </div>
     {% empty %}
-    <div class="no-posts">
         <p>No posts yet. Why not create one?</p>
-    </div>
     {% endfor %}
-    </div>
 </body>
 </html>
