@@ -75,14 +75,13 @@ def assign_author_urls(author, request):
 
     author.save() # save to DB 
 
-def author_profile(request, UUID):
+def author_profile(request, author_serial):
     """
     Displays an Author's profile page with their public entries. 
     The author is identified by their UUID.
     """
-    
-    author = get_object_or_404(Author, uuid = UUID)
-    entries = Entry.objects.filter(author = author, visibility="PUBLIC").order_by("-published") # gets only the Author's public entries, ordered by descending publish date
+    author = get_object_or_404(Author, id = author_serial)
+    entries = Entry.objects.filter(author = author, visibility="PUBLIC").order_by("-published")
     
     return render(request, "author_profile.html", {
         "author": author,
