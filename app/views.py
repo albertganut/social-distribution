@@ -96,16 +96,18 @@ def author_profile(request, author_serial):
     })
 
 # story #7: authors can edit their profile
-@login_required
-def edit_profile_view(request):
-    author = get_object_or_404(Author, user=request.user)
+# @login_required ----------Implement when we do authentication and Logins
+def edit_profile_view(request, pk):
+    author = get_object_or_404(Author, id=pk)
 
     if request.method == "POST":
         form = AuthorProfileForm(request.POST, instance=author)
         if form.is_valid():
             form.save()
-            return redirect("stream")
+            return redirect("author_profile", author_serial=author.id)  # redirect to profile page
     else:
         form = AuthorProfileForm(instance=author)
 
-    return render(request, "edit_profile.html", {"form": form})
+    entries = Entry.objects.filter(author=author, visibility='PUBLIC')
+
+    return render(request, "edit_profile_view.html", {"form": form, "author": author, "entries": entries})

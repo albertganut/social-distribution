@@ -21,6 +21,11 @@
 <p>Host: {{ author.host }}</p>
 
 <p><small>Profile URL: {{ author.web }}</small></p>
+<p>
+    <a href="{% url 'edit_profile_view' author.id %}">
+        <button>Edit Profile</button>
+    </a>
+</p>
 
 <hr>
 

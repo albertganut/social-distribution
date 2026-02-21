@@ -19,7 +19,7 @@ urlpatterns = [
     path('entry/<uuid:pk>/image/', views.entry_image, name='entry_image'),
 
     #story #7: author can edit their profile
-    path('edit_profile/', views.edit_profile_view, name='edit_profile'),
+    path('authors/<uuid:pk>/edit_profile/', views.edit_profile_view, name='edit_profile_view'),
 
     # API endpoints for comments and inbox
     # POST /api/authors/{AUTHOR_SERIAL}/commented

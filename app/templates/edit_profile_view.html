@@ -1,0 +1,72 @@
+{% load static %}
+{% load markdown_extras %}
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Edit Profile - {{ author.display_name|default:author.username }}</title>
+    <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Edit Profile</h1>
+            <a href="{% url 'stream' %}">Back to Stream</a>
+        </header>
+        <hr>
+
+        <form method="POST">
+            {% csrf_token %}
+            <table>
+                {{ form.as_table }}
+            </table>
+            <button type="submit">Save Changes</button>
+        </form>
+
+        <hr>
+
+        <h2>Profile Preview</h2>
+        <div class="profile-preview">
+            <h3>{{ author.display_name|default:author.username }}</h3>
+
+            {% if author.profile_image %}
+                <img src="{{ author.profile_image }}" alt="Profile picture" width="100">
+            {% endif %}
+
+            {% if author.github %}
+                <p>GitHub: <a href="{{ author.github }}" target="_blank">{{ author.github }}</a></p>
+            {% endif %}
+
+            {% if author.web %}
+                <p>Website: <a href="{{ author.web }}" target="_blank">{{ author.web }}</a></p>
+            {% endif %}
+
+            {% if author.profile_description %}
+                <p>{{ author.profile_description }}</p>
+            {% endif %}
+        </div>
+
+        <hr>
+
+        <h2>Public Entries</h2>
+        {% for entry in entries %}
+            <div class="entry-preview">
+                <h3>{{ entry.title|default:"(No Title)" }}</h3>
+                <p><small>Published: {{ entry.published }}</small></p>
+
+                {% if entry.content_type == 'image/png;base64' or entry.content_type == 'image/jpeg;base64' %}
+                    <img src="{% url 'entry_image' entry.uuid %}" alt="{{ entry.title }}">
+                {% else %}
+                    {{ entry.content|render_markdown:entry.content_type }}
+                {% endif %}
+
+                <p><a href="{% url 'entry_detail' entry.uuid %}">View Post</a></p>
+            </div>
+            <hr>
+        {% empty %}
+            <p>No public entries yet.</p>
+        {% endfor %}
+    </div>
+</body>
+</html>
