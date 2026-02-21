@@ -1,5 +1,5 @@
 from django import forms
-from .models import Entry
+from .models import Entry, Author
 
 class EntryForm(forms.ModelForm):
     class Meta:
@@ -12,3 +12,8 @@ class EntryForm(forms.ModelForm):
         self.fields['content'].required = False 
         self.fields['image_upload'].required = False
         self.fields['title'].required = False
+
+class AuthorProfileForm(forms.ModelForm):
+    class Meta:
+        model = Author
+        fields = ['display_name', 'profile_image', 'web', 'github']
