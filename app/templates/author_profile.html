@@ -1,8 +1,10 @@
+{% load static %}
 {% load markdown_extras %}
 <!DOCTYPE html>
 <html>
 <head>
     <title>{{ author.display_name|default:author.username }}'s Profile</title>
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
 </head>
 <body>
 
@@ -37,7 +39,7 @@
             {{ entry.content|render_markdown:entry.content_type }}
         {% endif %}
 
-        <a href="/entry/{{ entry.uuid }}/">View</a>
+        <a href="{% url 'entry_detail' entry.uuid %}">View</a>
     </div>
     <hr>
 {% empty %}
