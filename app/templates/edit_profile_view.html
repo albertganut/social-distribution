@@ -51,6 +51,12 @@
 
         <h2>Public Entries</h2>
         {% for entry in entries %}
+            {% if request.user == entry.author.user %}
+                <form method="post" action="{% url 'delete_entry' entry.uuid %}">
+                    {% csrf_token %}
+                    <button type="submit">Delete Post</button>
+                </form>
+            {% endif %}
             <div class="entry-preview">
                 <h3>{{ entry.title|default:"(No Title)" }}</h3>
                 <p><small>Published: {{ entry.published }}</small></p>
