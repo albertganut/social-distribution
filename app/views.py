@@ -1,8 +1,10 @@
 import base64
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
+from django.views.decorators.http import require_POST
 from .models import Entry, Author
-from .forms import EntryForm
+from .forms import EntryForm, AuthorProfileForm
 
 #story #9: make entries
 def create_entry(request):
@@ -93,3 +95,30 @@ def author_profile(request, author_serial):
         "author": author,
         "entries": entries
     })
+
+# story #7: authors can edit their profile
+# TODO: @login_required ----------Implement when we do authentication and Logins
+def edit_profile_view(request, pk):
+    author = get_object_or_404(Author, id=pk)
+
+    if request.method == "POST":
+        form = AuthorProfileForm(request.POST, instance=author)
+        if form.is_valid():
+            form.save()
+            return redirect("author_profile", author_serial=author.id)  # redirect to profile page
+    else:
+        form = AuthorProfileForm(instance=author)
+
+    entries = Entry.objects.filter(author=author, visibility='PUBLIC')
+
+    return render(request, "edit_profile_view.html", {"form": form, "author": author, "entries": entries})
+
+#US #17 Authors can delete their posts (soft delete by setting visibility to DELETED)
+# TODO: Update with authentication like Editing the profile
+@require_POST
+def delete_entry_view(request, pk):
+    entry = get_object_or_404(Entry, pk=pk)
+    entry.visibility = "DELETED"
+    entry.save()
+
+    return redirect("author_profile", author_serial=entry.author.id)

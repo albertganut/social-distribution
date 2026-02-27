@@ -4,6 +4,8 @@ from django.db import models
 from django.utils import timezone
 
 class Author(models.Model):
+
+    user = models.OneToOneField('auth.User', on_delete=models.CASCADE, null=True, blank=True) # link to Django's built-in User model for authentication
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     username = models.CharField(max_length=100)
 
@@ -13,6 +15,8 @@ class Author(models.Model):
     github = models.URLField(max_length = 500, blank = True, null=  True) # starts blank and gets filled in if the Author adds anything
     display_name = models.CharField(max_length = 100, null = True, blank = True) # starts blank and gets filled in if the Author adds anything
     profile_image = models.URLField(max_length = 500, blank = True, null = True) # stores the Author's HTML profile URL 
+    profile_description = models.CharField(max_length = 300, blank = True, null = True) # starts blank and gets filled in if the Author edits their profile
+
 
     def save(self, *args, **kwargs):
         if not self.fqid and self.host:
