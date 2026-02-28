@@ -14,7 +14,7 @@
     
     <h1>{{ entry.title }}</h1>
     <div class="meta">
-        By {{ entry.author.display_name }} <br>
+        By <a href="{% url 'author_profile' entry.author.id %}">{{ entry.author.display_name|default:entry.author.username }}</a><br>
         Published: {{ entry.published }}
     </div>
 
