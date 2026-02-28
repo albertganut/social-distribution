@@ -14,7 +14,7 @@ def create_entry(request):
     if not current_author:
         current_author = Author.objects.create(username="test_user")
 
-    if not current_author.fqid or not current_author.host or not current_author.web: # changes to check if ANY of the three ULR fields are missing
+    if not current_author.fqid or not current_author.host or not current_author.web: # changes to check if ANY of the three URL fields are missing
         assign_author_urls(current_author, request)
 
     if request.method == 'POST':
@@ -96,6 +96,12 @@ def author_profile(request, author_serial):
     entries = Entry.objects.filter(author = author, visibility="PUBLIC").order_by("-published")
     current_author = Author.objects.first()  # TODO: replace once authentication is implemented to get the actual logged-in author
 
+    # ensure both authors have FQIDs before querying
+    if current_author and (not current_author.fqid or not current_author.host or not current_author.web):
+        assign_author_urls(current_author, request)
+    if not author.fqid or not author.host or not author.web:
+        assign_author_urls(author, request)
+
     is_following = False
     is_self = False
 
@@ -103,13 +109,13 @@ def author_profile(request, author_serial):
         is_following = Follow.objects.filter(follower_fqid = current_author.fqid, followee_fqid = author.fqid).exists()
         is_self = current_author.id == author.id
 
-    
     return render(request, "author_profile.html", {
         "author": author,
         "entries": entries,
         "is_following": is_following,
         "is_self": is_self
     })
+
 
 # story #7: authors can edit their profile
 # TODO: @login_required ----------Implement when we do authentication and Logins
@@ -129,13 +135,16 @@ def edit_profile_view(request, pk):
     return render(request, "edit_profile_view.html", {"form": form, "author": author, "entries": entries})
 
 #US #17 Authors can delete their posts (soft delete by setting visibility to DELETED)
-# TODO: Update with authentication like Editing the profile
 @require_POST
 def delete_entry_view(request, pk):
     entry = get_object_or_404(Entry, pk=pk)
+    current_author = Author.objects.first()  # TODO: replace with auth
+
+    if entry.author != current_author:
+        return HttpResponseForbidden("You cannot delete someone else's post.")
+
     entry.visibility = "DELETED"
     entry.save()
-
     return redirect("author_profile", author_serial=entry.author.id)
 
 # Story #36: Authors can follow local authors
@@ -143,20 +152,26 @@ def delete_entry_view(request, pk):
 def follow_author_view(request, author_serial):
     """
     Toggles the follow relationship between the current author and the target author.
-    If the current author is already following the target, they will be unfollowed (acts as unfollow button).
+    If the current author is already following the target, they will be unfollowed.
     If not, a new Follow object is created. Authors cannot follow themselves.
     """
 
-    current_author = Author.objects.first() # replace once authentication is implemented to get the actual logged-in author
+    current_author = Author.objects.first()  # replace once authentication is implemented to get the actual logged-in author
     target_author = get_object_or_404(Author, id = author_serial)
 
     if current_author == target_author:
         return HttpResponseForbidden("You cannot follow yourself.")
 
+    # ensure both authors have FQIDs before querying
+    if not current_author.fqid or not current_author.host or not current_author.web:
+        assign_author_urls(current_author, request)
+    if not target_author.fqid or not target_author.host or not target_author.web:
+        assign_author_urls(target_author, request)
+
     current_fqid = current_author.fqid
     target_fqid = target_author.fqid
 
-    # check if the author is already following the target author 
+    # check if the author is already following the target author
     existing = Follow.objects.filter(
         follower_fqid = current_fqid,
         followee_fqid = target_fqid
