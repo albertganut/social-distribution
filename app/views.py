@@ -3,16 +3,18 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
 from django.views.decorators.http import require_POST
-from .models import Entry, Author
+from .models import Entry, Author, Follow
 from .forms import EntryForm, AuthorProfileForm
 
 #story #9: make entries
 def create_entry(request):
 
     current_author = Author.objects.first() 
+
     if not current_author:
         current_author = Author.objects.create(username="test_user")
-    if not current_author.host: # if the Author doesn't have URLs assigned yet, assign them based on the current request
+
+    if not current_author.fqid or not current_author.host or not current_author.web: # changes to check if ANY of the three ULR fields are missing
         assign_author_urls(current_author, request)
 
     if request.method == 'POST':
@@ -85,15 +87,28 @@ def assign_author_urls(author, request):
 
 def author_profile(request, author_serial):
     """
-    Displays an Author's profile page with their public entries. 
-    The author is identified by their UUID.
+    Displays an author's public profile page with their public entries.
+    Passes is_following and is_self flags to the template to control
+    visibility of the follow/unfollow button and edit/delete controls.
     """
+
     author = get_object_or_404(Author, id = author_serial)
     entries = Entry.objects.filter(author = author, visibility="PUBLIC").order_by("-published")
+    current_author = Author.objects.first()  # TODO: replace once authentication is implemented to get the actual logged-in author
+
+    is_following = False
+    is_self = False
+
+    if current_author:
+        is_following = Follow.objects.filter(follower_fqid = current_author.fqid, followee_fqid = author.fqid).exists()
+        is_self = current_author.id == author.id
+
     
     return render(request, "author_profile.html", {
         "author": author,
-        "entries": entries
+        "entries": entries,
+        "is_following": is_following,
+        "is_self": is_self
     })
 
 # story #7: authors can edit their profile
@@ -122,3 +137,41 @@ def delete_entry_view(request, pk):
     entry.save()
 
     return redirect("author_profile", author_serial=entry.author.id)
+
+# Story #36: Authors can follow local authors
+@require_POST
+def follow_author_view(request, author_serial):
+    """
+    Toggles the follow relationship between the current author and the target author.
+    If the current author is already following the target, they will be unfollowed (acts as unfollow button).
+    If not, a new Follow object is created. Authors cannot follow themselves.
+    """
+
+    current_author = Author.objects.first() # replace once authentication is implemented to get the actual logged-in author
+    target_author = get_object_or_404(Author, id = author_serial)
+
+    if current_author == target_author:
+        return HttpResponseForbidden("You cannot follow yourself.")
+
+    current_fqid = current_author.fqid
+    target_fqid = target_author.fqid
+
+    # check if the author is already following the target author 
+    existing = Follow.objects.filter(
+        follower_fqid = current_fqid,
+        followee_fqid = target_fqid
+    ).first()
+
+    # if already following, unfollow (delete the Follow object)
+    if existing:
+        existing.delete()
+    # if not, create a new Follow object
+    else:
+        Follow.objects.create(
+            follower_id = current_author.id,
+            follower_fqid = current_fqid,
+            followee_id = target_author.id,
+            followee_fqid = target_fqid,
+        )
+
+    return redirect("author_profile", author_serial = author_serial)
