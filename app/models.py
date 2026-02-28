@@ -20,7 +20,7 @@ class Author(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.fqid and self.host:
-            base_host = self.host.rstrip("/'") + "/"  # ensure host ends with a single slash
+            base_host = self.host.rstrip("/") + "/" # ensure host ends with a single slash
             self.fqid = f"{base_host}authors/{self.id}" 
         super().save(*args, **kwargs)
 
@@ -143,13 +143,13 @@ class Follow(models.Model):
     """
     id = models.UUIDField(primary_key = True, default = uuid.uuid4, editable = False)
     follower_id = models.UUIDField(null = True, blank = True)
-    follower_fqid = models.URLField(max_length = 500, null = True, blank = True)
+    follower_fqid = models.URLField(max_length = 500) # cannot be blank or null because we need at least one identifier for the follower
     followee_id = models.UUIDField(null = True, blank = True)
-    followee_fqid = models.URLField(max_length = 500, null = True, blank = True)
+    followee_fqid = models.URLField(max_length = 500) # also cannot be blank or null because we need at least one identifier for the followee
     created_at = models.DateTimeField(default = timezone.now)
 
     class Meta:
-        # prevents duplicate follows by using FQIDs if available, otherwise using UUIDs
+        # prevents an author from following the same author more than once
         unique_together = ("follower_fqid", "followee_fqid")
 
     def __str__(self):
