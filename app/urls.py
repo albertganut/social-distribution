@@ -51,4 +51,6 @@ urlpatterns = [
 
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
+
+    path("authors/<uuid:author_serial>/follow/", views.follow_author_view, name = "follow_author"),
 ]
