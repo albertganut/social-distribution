@@ -12,6 +12,7 @@ from django.views.decorators.http import require_http_methods
 from django.contrib.auth.decorators import login_required
 from django.utils import timezone
 from django.core.paginator import Paginator
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.conf import settings
 from django.shortcuts import get_object_or_404
@@ -54,7 +55,7 @@ def serialize_author(author, request):
     base_url = get_base_url(request)
     fqid = author.fqid or f"{base_url}/api/authors/{author.id}"
     web  = author.web or f"{base_url}/authors/{author.id}" # changed to fall back to HTML profile URL if web field is missing instead of falling back to the API URL
-    host = author.host or f"{base_url}/api"
+    host = author.host or f"{base_url}/api/"
 
     return {
         "type": "author",
@@ -583,45 +584,43 @@ def author_detail(request, author_identifier):
     """
     GET /api/authors/{AUTHOR_SERIAL} - Returns the JSON object for a specific author, or 404 if not found
     PUT /api/authors/{AUTHOR_SERIAL} - Update author (must be authenticated as that author), returns the updated author
-    TODO GET /api/authors/{AUTHOR_FQID} - for remote access to json obj of author
+    GET /api/authors/{AUTHOR_FQID} - for remote access to json obj of author
     """
 
     author_identifier = unquote(author_identifier)
 
-    if (author_identifier.startswith("http")):
-        # Remote author - process the identifier to find the normal ID then return that
-        # dont need basic auth for this
-        pass
+    author = None
 
-    else:
+    try:
+        author = Author.objects.get(id=author_identifier)
+    except (Author.DoesNotExist, ValidationError, ValueError):
+        try:
+            author = Author.objects.get(fqid=author_identifier)
+        except Author.DoesNotExist:
+            return JsonResponse({"error": "Author not found"}, status=404)
+    
+    if request.method == "GET":
+        return JsonResponse(serialize_author(author, request))
+    
+    elif request.method == "PUT":
+
+        if not request.user.is_authenticated or request.user != author.user:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
 
         try:
-            author = Author.objects.get(id = author_identifier)
-        except Author.DoesNotExist:
-            return JsonResponse({"error": "Author not found"}, status = 404)
-        
-        if request.method == "GET":
-            return JsonResponse(serialize_author(author, request))
-        
-        elif request.method == "PUT":
+            data = json.loads(request.body)
+        except json.JSONDecodeError:
+            return JsonResponse({"error": "Invalid JSON"}, status=400)
 
-            if not request.user.is_authenticated or request.user != author.user:
-                return JsonResponse({"error": "Unauthorized"}, status=401)
+        if "displayName" in data:
+            author.display_name = data["displayName"]
+        if "github" in data:
+            author.github = data["github"]
+        if "profileImage" in data:
+            author.profile_image = data["profileImage"]
 
-            try:
-                data = json.loads(request.body)
-            except json.JSONDecodeError:
-                return JsonResponse({"error": "Invalid JSON"}, status=400)
-
-            if "displayName" in data:
-                author.display_name = data["displayName"]
-            if "github" in data:
-                author.github = data["github"]
-            if "profileImage" in data:
-                author.profile_image = data["profileImage"]
-
-            author.save()
-            return JsonResponse(serialize_author(author, request))
+        author.save()
+        return JsonResponse(serialize_author(author, request))
 
 @require_http_methods(["GET"])
 @login_required
@@ -646,16 +645,59 @@ def author_following(request, author_serial):
             following_list.append({
                 "id": f.followee_fqid,
                 "type": "author",
-                #"host": f.followee_fqid.split("") TODO
+                #"host": TODO add more fields
             })
 
     return JsonResponse({"type": "following", "authors": following_list})
 
 @require_http_methods(["DELETE", "GET", "PUT"])
 @login_required
-def author_following_user(request, author_serial):
+def author_following_user(request, author_serial, foreign_author_fqid):
+    """
+        
+    """
+    foreign_author_fqid = unquote(foreign_author_fqid)
 
-    """
-        https://uofa-cmput404.github.io/general/project.html#following-api
-    """
-    pass
+    author = get_object_or_404(Author, id = author_serial)
+
+    if (request.user != author.user):
+        return JsonResponse({"error": "Forbidden"}, status = 403)
+    
+    follower_fqid = get_author_fqid(author, request)
+
+    if request.method == "GET":
+        try:
+            Follow.objects.get(follower_fqid = follower_fqid, followee_fqid = foreign_author_fqid)
+        except Follow.DoesNotExist:
+            return JsonResponse({"following": "false"})
+
+        return JsonResponse({"following": "true"})
+    
+    elif request.method == "PUT":
+        follow, created = Follow.objects.get_or_create(
+            follower_fqid=follower_fqid,
+            followee_fqid=foreign_author_fqid,
+            #follower_id=author.id,
+            #followee_id=foreign_author_fqid.strip("/").split("/")[-1]
+        )
+        if created:
+            # post to their inbox, or create locally
+            pass
+            # return JsonResponse({"following":"true", "message":"sent follow request"})
+
+        return JsonResponse({"following":"true", "message": "Already following"})
+
+
+    elif request.method == "DELETE":
+        try:
+            follow = Follow.objects.get(
+                follower_fqid=follower_fqid,
+                followee_fqid=foreign_author_fqid
+            )
+            follow.delete()
+            return JsonResponse({"following": "false", "message": "Unfollowed"}, status=200)
+        
+        except Follow.DoesNotExist:
+            return JsonResponse({"following": "false", "message": "Not following"}, status=200)
+
+    
