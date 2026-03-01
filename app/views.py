@@ -6,7 +6,7 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
 from django.views.decorators.http import require_POST
-from .models import Entry, Author, Follow
+from .models import Entry, Author, Follow, FollowRequest
 from .forms import EntryForm, AuthorProfileForm
 
 #story #9: make entries
@@ -93,32 +93,49 @@ def assign_author_urls(author, request):
 def author_profile(request, author_serial):
     """
     Displays an author's public profile page with their public entries.
-    Passes is_following and is_self flags to the template to control
-    visibility of the follow/unfollow button and edit/delete controls.
+    Passes is_following, is_self, has_pending_request, and pending_requests to the template.
     """
 
-    author = get_object_or_404(Author, id = author_serial)
-    entries = Entry.objects.filter(author = author, visibility="PUBLIC").order_by("-published")
-    current_author = Author.objects.first()  # TODO: replace once authentication is implemented to get the actual logged-in author
+    author = get_object_or_404(Author, id=author_serial)
+    entries = Entry.objects.filter(author=author, visibility="PUBLIC").order_by("-published")
 
-    # ensure both authors have FQIDs before querying
-    if current_author and (not current_author.fqid or not current_author.host or not current_author.web):
-        assign_author_urls(current_author, request)
     if not author.fqid or not author.host or not author.web:
         assign_author_urls(author, request)
 
     is_following = False
     is_self = False
+    has_pending_request = False  # has the logged-in user already sent a follow request?
+    pending_requests = []         # follow requests waiting for this author to approve/deny
 
-    if current_author:
-        is_following = Follow.objects.filter(follower_fqid = current_author.fqid, followee_fqid = author.fqid).exists()
-        is_self = current_author.id == author.id
+    if request.user.is_authenticated:
+        try:
+            current_author = request.user.author
+            if not current_author.fqid or not current_author.host or not current_author.web:
+                assign_author_urls(current_author, request)
+
+            is_self = (current_author.id == author.id)
+            is_following = Follow.objects.filter(
+                follower_fqid=current_author.fqid,
+                followee_fqid=author.fqid
+            ).exists()
+            has_pending_request = FollowRequest.objects.filter(
+                requester=current_author,
+                target=author
+            ).exists()
+
+            # if viewing your own profile, show who wants to follow you
+            if is_self:
+                pending_requests = FollowRequest.objects.filter(target=author)
+        except Author.DoesNotExist:
+            pass
 
     return render(request, "author_profile.html", {
         "author": author,
         "entries": entries,
         "is_following": is_following,
-        "is_self": is_self
+        "is_self": is_self,
+        "has_pending_request": has_pending_request,
+        "pending_requests": pending_requests,
     })
 
 def signup_view(request):
@@ -173,46 +190,102 @@ def delete_entry_view(request, pk):
     entry.save()
     return redirect("author_profile", author_serial=entry.author.id)
 
-# Story #36: Authors can follow local authors
+# Story #36 + #38: Authors can send follow requests to local authors
+@login_required
 @require_POST
 def follow_author_view(request, author_serial):
     """
-    Toggles the follow relationship between the current author and the target author.
-    If the current author is already following the target, they will be unfollowed.
-    If not, a new Follow object is created. Authors cannot follow themselves.
+    Handles follow/unfollow for local authors.
+    - If already following: unfollows immediately.
+    - If a pending follow request exists: cancels it.
+    - Otherwise: creates a FollowRequest (issue #38 — target must approve it).
+    Authors cannot follow themselves.
     """
-
-    current_author = Author.objects.first()  # replace once authentication is implemented to get the actual logged-in author
-    target_author = get_object_or_404(Author, id = author_serial)
+    current_author = request.user.author
+    target_author = get_object_or_404(Author, id=author_serial)
 
     if current_author == target_author:
         return HttpResponseForbidden("You cannot follow yourself.")
 
-    # ensure both authors have FQIDs before querying
+    # ensure both authors have FQIDs
     if not current_author.fqid or not current_author.host or not current_author.web:
         assign_author_urls(current_author, request)
     if not target_author.fqid or not target_author.host or not target_author.web:
         assign_author_urls(target_author, request)
 
-    current_fqid = current_author.fqid
-    target_fqid = target_author.fqid
-
-    # check if the author is already following the target author
-    existing = Follow.objects.filter(
-        follower_fqid = current_fqid,
-        followee_fqid = target_fqid
+    # if already following, unfollow
+    existing_follow = Follow.objects.filter(
+        follower_fqid=current_author.fqid,
+        followee_fqid=target_author.fqid
     ).first()
+    if existing_follow:
+        existing_follow.delete()
+        return redirect("author_profile", author_serial=author_serial)
 
-    # if already following, unfollow (delete the Follow object)
-    if existing:
-        existing.delete()
-    # if not, create a new Follow object
-    else:
-        Follow.objects.create(
-            follower_id = current_author.id,
-            follower_fqid = current_fqid,
-            followee_id = target_author.id,
-            followee_fqid = target_fqid,
-        )
+    # if a pending request exists, cancel it
+    existing_request = FollowRequest.objects.filter(
+        requester=current_author,
+        target=target_author
+    ).first()
+    if existing_request:
+        existing_request.delete()
+        return redirect("author_profile", author_serial=author_serial)
 
-    return redirect("author_profile", author_serial = author_serial)
+    # otherwise, send a new follow request
+    FollowRequest.objects.create(requester=current_author, target=target_author)
+    return redirect("author_profile", author_serial=author_serial)
+
+
+# issue #38: approve a follow request
+@login_required
+@require_POST
+def approve_follow_request_view(request, author_serial, request_id):
+    """
+    Approves a pending follow request.
+    Creates the actual Follow object and then deletes the FollowRequest.
+    Only the target author (the one being followed) can approve.
+    """
+    follow_request = get_object_or_404(FollowRequest, id=request_id)
+
+    # only the target can approve their own follow requests
+    if follow_request.target.user != request.user:
+        return HttpResponseForbidden("You cannot approve someone else's follow requests.")
+
+    requester = follow_request.requester
+    target = follow_request.target
+
+    # ensure both have FQIDs before creating the Follow
+    if not requester.fqid:
+        assign_author_urls(requester, request)
+    if not target.fqid:
+        assign_author_urls(target, request)
+
+    # create the actual follow relationship
+    Follow.objects.get_or_create(
+        follower_fqid=requester.fqid,
+        followee_fqid=target.fqid,
+        defaults={"follower_id": requester.id, "followee_id": target.id}
+    )
+
+    # delete the now-approved request
+    follow_request.delete()
+
+    return redirect("author_profile", author_serial=author_serial)
+
+
+# issue #38: deny a follow request
+@login_required
+@require_POST
+def deny_follow_request_view(request, author_serial, request_id):
+    """
+    Denies a pending follow request by simply deleting it.
+    Only the target author (the one being followed) can deny.
+    """
+    follow_request = get_object_or_404(FollowRequest, id=request_id)
+
+    # only the target can deny their own follow requests
+    if follow_request.target.user != request.user:
+        return HttpResponseForbidden("You cannot deny someone else's follow requests.")
+
+    follow_request.delete()
+    return redirect("author_profile", author_serial=author_serial)
