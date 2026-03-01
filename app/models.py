@@ -155,6 +155,26 @@ class Follow(models.Model):
 
     def __str__(self):
         return f"{self.follower_fqid or self.follower_id} follows {self.followee_fqid or self.followee_id}"
+
+
+# issue #38: approve or deny follow requests
+class FollowRequest(models.Model):
+    """
+    Stores a pending follow request from one local author to another.
+    - When the target author approves it: a Follow object is created and this request is deleted.
+    - When the target author denies it: this request is simply deleted.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    requester = models.ForeignKey(Author, on_delete=models.CASCADE, related_name='sent_follow_requests')
+    target = models.ForeignKey(Author, on_delete=models.CASCADE, related_name='received_follow_requests')
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        # an author can only have one pending request to the same target
+        unique_together = ('requester', 'target')
+
+    def __str__(self):
+        return f"{self.requester.username} wants to follow {self.target.username}"
     
 class Node(models.Model):
     host = models.URLField(unique=True)

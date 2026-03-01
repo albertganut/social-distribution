@@ -54,13 +54,36 @@
     <button type="submit" class="btn secondary">Log out</button>
 </form>
 </p>
+
+<!-- issue #38: show pending follow requests so the author can approve or deny them -->
+{% if pending_requests %}
+<h2>Pending Follow Requests</h2>
+{% for follow_request in pending_requests %}
+<div style="border: 1px solid #ccc; padding: 10px; margin: 5px 0;">
+    <strong>{{ follow_request.requester.display_name|default:follow_request.requester.username }}</strong> wants to follow you.
+    <form method="post" action="{% url 'approve_follow_request' author.id follow_request.id %}" style="display:inline;">
+        {% csrf_token %}
+        <button type="submit" class="btn">Approve</button>
+    </form>
+    <form method="post" action="{% url 'deny_follow_request' author.id follow_request.id %}" style="display:inline;">
+        {% csrf_token %}
+        <button type="submit" class="btn secondary">Deny</button>
+    </form>
+</div>
+{% endfor %}
 {% else %}
-<!-- show Follow/Unfollow button when viewing another author -->
+<p><em>No pending follow requests.</em></p>
+{% endif %}
+
+{% else %}
+<!-- show Follow/Unfollow/Requested button when viewing another author -->
 <p>
     <form method="post" action="{% url 'follow_author' author.id %}">
         {% csrf_token %}
         <button type="submit" class="btn">
-            {% if is_following %}Unfollow{% else %}Follow{% endif %}
+            {% if is_following %}Unfollow
+            {% elif has_pending_request %}Cancel Request
+            {% else %}Follow{% endif %}
         </button>
     </form>
 </p>

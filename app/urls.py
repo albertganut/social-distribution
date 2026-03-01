@@ -57,6 +57,10 @@ urlpatterns = [
 
     path("authors/<uuid:author_serial>/follow/", views.follow_author_view, name = "follow_author"),
 
+    # issue #38: approve or deny a pending follow request
+    path("authors/<uuid:author_serial>/follow-requests/<uuid:request_id>/approve/", views.approve_follow_request_view, name="approve_follow_request"),
+    path("authors/<uuid:author_serial>/follow-requests/<uuid:request_id>/deny/", views.deny_follow_request_view, name="deny_follow_request"),
+
     # GET (local) get a list of authors who author_serial is following
     path("api/authors/<uuid:author_serial>/following", api_views.author_following, name = "author_following"),
 
