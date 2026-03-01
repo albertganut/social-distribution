@@ -17,9 +17,33 @@ from django.db.models import Q
 from django.conf import settings
 from django.shortcuts import get_object_or_404
 import requests
-from .models import Author, Entry, Comment, Follow
+from .models import Author, Entry, Comment, Follow, Node
 from urllib.parse import unquote
 
+def authenticate_remote_node(request):
+    auth_header = request.headers.get("Authorization")
+    if not auth_header or not auth_header.startswith("Basic "):
+        return None
+
+    encoded = auth_header.split(" ", 1)[1].strip()
+    try:
+        decoded = base64.b64decode(encoded).decode("utf-8")
+    except Exception:
+        return None
+
+    # decoded is username:password
+    if ":" not in decoded:
+        return None
+    username, password = decoded.split(":", 1)
+
+    try:
+        node = Node.objects.get(username=username)
+    except Node.DoesNotExist:
+        return None
+
+    if node.check_password(password):
+        return node
+    return None
 
 
 def get_base_url(request):

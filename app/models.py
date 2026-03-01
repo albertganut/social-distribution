@@ -2,7 +2,7 @@ import uuid
 import base64
 from django.db import models
 from django.utils import timezone
-
+from django.contrib.auth.hashers import make_password, check_password
 
 class Author(models.Model):
 
@@ -155,3 +155,19 @@ class Follow(models.Model):
 
     def __str__(self):
         return f"{self.follower_fqid or self.follower_id} follows {self.followee_fqid or self.followee_id}"
+    
+class Node(models.Model):
+    host = models.URLField(unique=True)
+    username = models.CharField(max_length=100)
+    password_hash = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def set_password(self, raw_password):
+        self.password_hash = make_password(raw_password)
+        self.save(update_fields=['password_hash'])
+    
+    def verify_password(self, raw_password):
+        return check_password(raw_password, self.password_hash)
+    
+    def __str__(self):
+        return f"{self.host} ({self.username})"
