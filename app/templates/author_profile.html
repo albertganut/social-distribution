@@ -24,7 +24,7 @@
 
 <p><small>Profile URL: {{ author.web }}</small></p>
 
-{% if request.user.is_authenticated %}
+{% if request.user == author.user %}
 <!-- show "Edit Profile" button when viewing your own profile -->
 <p>
     <a href="{% url 'edit_profile_view' author.id %}">
