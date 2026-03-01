@@ -14,7 +14,7 @@ from django.core.paginator import Paginator
 from django.db.models import Q
 from django.conf import settings
 import requests
-from .models import Author, Entry, Comment
+from .models import Author, Entry, Comment, Follow 
 
 
 def get_base_url(request):
@@ -49,7 +49,7 @@ def serialize_author(author, request):
     # use stored fqid if available, else it goes back to dynamic for old data
     base_url = get_base_url(request)
     fqid = author.fqid or f"{base_url}/api/authors/{author.id}"
-    web  = author.web or fqid
+    web  = author.web or f"{base_url}/authors/{author.id}" # changed to fall back to HTML profile URL if web field is missing instead of falling back to the API URL
     host = author.host or f"{base_url}/api"
 
     return {
@@ -296,6 +296,37 @@ def handle_inbox_comment(author, comment_obj, request):
         published=published_dt
     )
 
+def handle_inbox_follow(author, follow_obj, request):
+    """Handle incoming follow request in inbox"""
+
+    follower_obj = follow_obj.get("actor", {}) # "actor" field contains the follower's author object
+    follower_fqid = follower_obj.get("id")
+    followee_fqid = author.fqid
+
+    if not follower_fqid or not followee_fqid:
+        return
+
+    # check if already following
+    already_following = Follow.objects.filter(
+        follower_fqid = follower_fqid,
+        followee_fqid = followee_fqid
+    ).exists()
+
+    if not already_following:
+    
+        local_follower = Author.objects.filter(fqid = follower_fqid).first()
+
+        if local_follower:
+            follower_id = local_follower.id
+        else:
+            follower_id = None
+        Follow.objects.create(
+            follower_id = follower_id,
+            follower_fqid = follower_fqid,
+            followee_id = author.id,
+            followee_fqid = followee_fqid,
+        )
+
 
 @csrf_exempt
 @require_http_methods(["POST"])
@@ -320,6 +351,9 @@ def inbox(request, author_serial):
         elif item_type == "entry":
             # TODO: Handle entry in inbox
             return JsonResponse({"message": "Entry received"}, status=200)
+        elif item_type == "follow":
+            handle_inbox_follow(author, data, request)
+            return JsonResponse({"message": "Follow request received"}, status = 200)
         else:
             return JsonResponse({"error": f"Unknown type: {item_type}"}, status=400)
     
@@ -454,13 +488,14 @@ def stream_api(request):
     if author:
         # Author can see:
         # - All PUBLIC entries
-        # - All UNLISTED entries from authors they follow (TODO: implement follow)
-        # - All FRIENDS entries from friends (TODO: implement friends)
+        # - All UNLISTED entries from authors they follow
         # - All their own entries (except DELETED)
+        followed_fqids = Follow.objects.filter(follower_fqid=author.fqid).values_list("followee_fqid", flat = True) # get list of fqids that the author follows
+        followed_author_ids = Author.objects.filter(fqid__in=followed_fqids).values_list("id", flat = True) # get list of author ids that the author follows
+
         entries = Entry.objects.filter(
             Q(visibility="PUBLIC") |
-            Q(visibility="UNLISTED") |  # TODO: Filter by followed authors
-            Q(visibility="FRIENDS") |   # TODO: Filter by friends
+            Q(visibility="UNLISTED", author__id__in = followed_author_ids) |
             Q(author=author)  # Own entries
         ).exclude(visibility="DELETED").order_by('-published')
     else:
@@ -512,28 +547,38 @@ def author_entries_api(request, author_serial):
 @require_http_methods(["GET"])
 def authors_list(request):
     """
-    GET /api/authors
-    Returns a JSON list of all authors on this node
+    GET /api/authors/
+    Returns a JSON list of all authors on this node with pagination
+    Query parameters:
+        - page: page number to return (default 1)
+        - size: authors per page (default 5)
     """
 
-    authors = Author.objects.all() # get all the authors from the DB
+    authors = Author.objects.all().order_by('id') # get all the authors from the DB
 
-    items = []
-    
-    for a in authors:
-        items.append(serialize_author(a, request))
+    page = int(request.GET.get("page", 1))
+    size = int(request.GET.get("size", 5))
+
+    paginator = Paginator(authors, size)
+    page_obj = paginator.get_page(page)
+
+    items = [serialize_author(a, request) for a in page_obj]
 
     # serializes and returns a list of JSON objects
     return JsonResponse({
         "type": "authors",
-        "items": items
+        "authors": items,
+        "page_number": page_obj.number,
+        "size": size,
+        "count": paginator.count,
+        "num_pages": paginator.num_pages
     })
 
-@require_http_methods(["GET"])
+@require_http_methods(["GET", "PUT"])
 def author_detail(request, author_serial):
     """
-    GET /api/authors/{AUTHOR_SERIAL}
-    Returns the JSON object for a specific author, or 404 if not found
+    GET /api/authors/{AUTHOR_SERIAL} - Returns the JSON object for a specific author, or 404 if not found
+    PUT /api/authors/{AUTHOR_SERIAL} - Update author (must be authenticated as that author), returns the updated author
     """
 
     # tries to get the author from the DB, returns 404 if not found
@@ -542,5 +587,24 @@ def author_detail(request, author_serial):
     except Author.DoesNotExist:
         return JsonResponse({"error": "Author not found"}, status = 404)
     
-    return JsonResponse(serialize_author(author, request)) # if found, serialize and return the author object as JSON
+    if request.method == "GET":
+        return JsonResponse(serialize_author(author, request))
+    elif request.method == "PUT":
 
+        if not request.user.is_authenticated or request.user != author.user: # when auth is implemented this shuold work? or call get_authenticated_author whatever we choose to do
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+
+        try:
+            data = json.loads(request.body)
+        except json.JSONDecodeError:
+            return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+        if "displayName" in data:
+            author.display_name = data["displayName"]
+        if "github" in data:
+            author.github = data["github"]
+        if "profileImage" in data:
+            author.profile_image = data["profileImage"]
+
+        author.save()
+        return JsonResponse(serialize_author(author, request))

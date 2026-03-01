@@ -23,21 +23,42 @@
 <p>Host: {{ author.host }}</p>
 
 <p><small>Profile URL: {{ author.web }}</small></p>
+
+{% if request.user == author.user %}
+<!-- show "Edit Profile" button when viewing your own profile -->
 <p>
     <a href="{% url 'edit_profile_view' author.id %}">
         <button>Edit Profile</button>
     </a>
+    <form action="{% url 'logout' %}" method="post">
+    {% csrf_token %}
+    <button type="submit">Log out</button>
+</form>
 </p>
+{% else %}
+<!-- show Follow/Unfollow button when viewing another author -->
+<p>
+    <form method="post" action="{% url 'follow_author' author.id %}">
+        {% csrf_token %}
+        <button type="submit">
+            {% if is_following %}Unfollow{% else %}Follow{% endif %}
+        </button>
+    </form>
+</p>
+{% endif %}
 
 <hr>
 
 <h2>Public Entries</h2>
 
 {% for entry in entries %}
+    {% if request.user == entry.author.user %}
+    <!-- only show delete button on your own posts -->
     <form method="post" action="{% url 'delete_entry' entry.uuid %}">
         {% csrf_token %}
         <button type="submit">Delete Post</button>
     </form>
+    {% endif %}
     <div>
         <h3>{{ entry.title }}</h3>
         <p><small>{{ entry.published }}</small></p>

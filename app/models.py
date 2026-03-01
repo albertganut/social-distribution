@@ -3,6 +3,7 @@ import base64
 from django.db import models
 from django.utils import timezone
 
+
 class Author(models.Model):
 
     user = models.OneToOneField('auth.User', on_delete=models.CASCADE, null=True, blank=True) # link to Django's built-in User model for authentication
@@ -20,10 +21,12 @@ class Author(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.fqid and self.host:
-            self.fqid = f"{self.host}authors/{self.id}" 
+            base_host = self.host.rstrip("/") + "/" # ensure host ends with a single slash
+            self.fqid = f"{base_host}authors/{self.id}" 
         super().save(*args, **kwargs)
 
     def __str__(self): return self.username
+
 class Entry(models.Model):
     #constants for content types
     TEXT_MARKDOWN = 'text/markdown'
@@ -131,3 +134,24 @@ class Comment(models.Model):
     
     def __str__(self):
         return f"Comment on {self.entry_fqid} by {self.author_fqid or self.author_id}"
+    
+# issue #36: authors can follow authors
+class Follow(models.Model):
+    """
+    Model to represent a "follow" relationship between two authors.
+    Stores both UUIDs and FQIDs to handle local and remote authors.
+    Unique constraint ensures an author cannot follow the same author more than once.
+    """
+    id = models.UUIDField(primary_key = True, default = uuid.uuid4, editable = False)
+    follower_id = models.UUIDField(null = True, blank = True)
+    follower_fqid = models.URLField(max_length = 500) # cannot be blank or null because we need at least one identifier for the follower
+    followee_id = models.UUIDField(null = True, blank = True)
+    followee_fqid = models.URLField(max_length = 500) # also cannot be blank or null because we need at least one identifier for the followee
+    created_at = models.DateTimeField(default = timezone.now)
+
+    class Meta:
+        # prevents an author from following the same author more than once
+        unique_together = ("follower_fqid", "followee_fqid")
+
+    def __str__(self):
+        return f"{self.follower_fqid or self.follower_id} follows {self.followee_fqid or self.followee_id}"

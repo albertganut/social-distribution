@@ -3,6 +3,9 @@ from . import views
 from . import api_views
 
 urlpatterns = [
+    # For signing up new users
+    path("signup/", views.signup_view, name="signup"),
+
     #story #28: home stream
     path('', views.stream_view, name='stream'),
     
@@ -51,4 +54,6 @@ urlpatterns = [
 
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
+
+    path("authors/<uuid:author_serial>/follow/", views.follow_author_view, name = "follow_author"),
 ]
