@@ -10,12 +10,10 @@ from .models import Entry, Author, Follow
 from .forms import EntryForm, AuthorProfileForm
 
 #story #9: make entries
+@login_required
 def create_entry(request):
-
-    current_author = Author.objects.first() 
-
-    if not current_author:
-        current_author = Author.objects.create(username="test_user")
+    # get the Author associated with the logged-in user
+    current_author = request.user.author
 
     if not current_author.fqid or not current_author.host or not current_author.web: # changes to check if ANY of the three URL fields are missing
         assign_author_urls(current_author, request)

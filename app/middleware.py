@@ -9,7 +9,8 @@ login page if they try to access any page that requires authentication without b
 EXEMPT_URLS = ['/login/', 
             '/logout/', 
             '/admin/',
-            '/signup/']  # add any other URLs that should be accessible without authentication']
+            '/signup/',
+            '/api/']  # add any other URLs that should be accessible without authentication']
 
 class LoginRequiredMiddleware:
     '''

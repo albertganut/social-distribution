@@ -49,7 +49,6 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware', 
     'app.middleware.LoginRequiredMiddleware',  # custom middleware to require login for all views
 ]
 
@@ -84,7 +83,7 @@ DATABASES = {
 }
 
 # Enable login
-LOGIN_URL = "/login"
+LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "stream"
 LOGOUT_REDIRECT_URL = "stream"
 
@@ -112,7 +111,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'America/Edmonton'
 
 USE_I18N = True
 
