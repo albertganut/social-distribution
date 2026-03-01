@@ -61,6 +61,12 @@ urlpatterns = [
     path("api/authors/<uuid:author_serial>/following", api_views.author_following, name = "author_following"),
 
     # DELETE/GET/PUT (remote) update, create or check a specific follow status
-    path("api/authors/<uuid:author_serial>/following/<path:foreign_author_fqid>", api_views.author_following_user, name = "author_following_user")
+    path("api/authors/<uuid:author_serial>/following/<path:foreign_author_fqid>", api_views.author_following_user, name = "author_following_user"),
+
+    # GET list of followers for an author
+    path("api/authors/<uuid:author_serial>/followers", api_views.author_followers, name="author_followers"),
+
+    # GET/PUT/DELETE a specific follower relationship
+    path("api/authors/<uuid:author_serial>/followers/<path:foreign_author_fqid>", api_views.author_followers_user, name="author_followers_user"),
 
 ]
