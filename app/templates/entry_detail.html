@@ -1,16 +1,34 @@
+{% load static %}
 {% load markdown_extras %}
 
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ entry.title }}</title>
-    <style>
-        body { font-family: sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; }
-        .meta { color: #666; margin-bottom: 20px; }
-    </style>
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
 </head>
 <body>
-    <a href="{% url 'stream' %}">&larr; Back to Stream</a>
+    <nav class="main-nav">
+        <a href="{% url 'stream' %}" class="nav-brand">Social Distribution</a>
+        <div class="nav-links">
+            <a href="{% url 'stream' %}">Stream</a>
+            <a href="{% url 'public_stream_view' %}">Public</a>
+            <a href="{% url 'create_entry' %}">Create Post</a>
+            {% if user.is_authenticated %}
+            <form action="{% url 'logout' %}" method="post" class="nav-logout">
+                {% csrf_token %}
+                <button type="submit" class="nav-link-btn">Log out</button>
+            </form>
+            {% else %}
+            <a href="{% url 'login' %}">Login</a>
+            <a href="{% url 'signup' %}">Sign up</a>
+            {% endif %}
+        </div>
+    </nav>
+    <div class="main-content">
+    <a href="{% url 'stream' %}" class="back-link">&larr; Back to Stream</a>
     
     <h1>{{ entry.title }}</h1>
     <div class="meta">
@@ -25,8 +43,9 @@
 
         {% if entry.content_type == 'image/png;base64' or entry.content_type == 'image/jpeg;base64' %}
             <br>
-            <img src="{% url 'entry_image' entry.uuid %}" style="max-width:100%">
+            <img src="{% url 'entry_image' entry.uuid %}" alt="">
         {% endif %}
+    </div>
     </div>
 </body>
 </html>
