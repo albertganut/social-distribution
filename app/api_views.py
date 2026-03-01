@@ -547,28 +547,38 @@ def author_entries_api(request, author_serial):
 @require_http_methods(["GET"])
 def authors_list(request):
     """
-    GET /api/authors
-    Returns a JSON list of all authors on this node
+    GET /api/authors/
+    Returns a JSON list of all authors on this node with pagination
+    Query parameters:
+        - page: page number to return (default 1)
+        - size: authors per page (default 5)
     """
 
-    authors = Author.objects.all() # get all the authors from the DB
+    authors = Author.objects.all().order_by('id') # get all the authors from the DB
 
-    items = []
-    
-    for a in authors:
-        items.append(serialize_author(a, request))
+    page = int(request.GET.get("page", 1))
+    size = int(request.GET.get("size", 5))
+
+    paginator = Paginator(authors, size)
+    page_obj = paginator.get_page(page)
+
+    items = [serialize_author(a, request) for a in page_obj]
 
     # serializes and returns a list of JSON objects
     return JsonResponse({
         "type": "authors",
-        "items": items
+        "authors": items,
+        "page_number": page_obj.number,
+        "size": size,
+        "count": paginator.count,
+        "num_pages": paginator.num_pages
     })
 
-@require_http_methods(["GET"])
+@require_http_methods(["GET", "PUT"])
 def author_detail(request, author_serial):
     """
-    GET /api/authors/{AUTHOR_SERIAL}
-    Returns the JSON object for a specific author, or 404 if not found
+    GET /api/authors/{AUTHOR_SERIAL} - Returns the JSON object for a specific author, or 404 if not found
+    PUT /api/authors/{AUTHOR_SERIAL} - Update author (must be authenticated as that author), returns the updated author
     """
 
     # tries to get the author from the DB, returns 404 if not found
@@ -577,4 +587,24 @@ def author_detail(request, author_serial):
     except Author.DoesNotExist:
         return JsonResponse({"error": "Author not found"}, status = 404)
     
-    return JsonResponse(serialize_author(author, request)) # if found, serialize and return the author object as JSON
+    if request.method == "GET":
+        return JsonResponse(serialize_author(author, request))
+    elif request.method == "PUT":
+
+        if not request.user.is_authenticated or request.user != author.user: # when auth is implemented this shuold work? or call get_authenticated_author whatever we choose to do
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+
+        try:
+            data = json.loads(request.body)
+        except json.JSONDecodeError:
+            return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+        if "displayName" in data:
+            author.display_name = data["displayName"]
+        if "github" in data:
+            author.github = data["github"]
+        if "profileImage" in data:
+            author.profile_image = data["profileImage"]
+
+        author.save()
+        return JsonResponse(serialize_author(author, request))
