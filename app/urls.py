@@ -49,11 +49,18 @@ urlpatterns = [
     # GET/POST collection of authors (API)
     path("api/authors/", api_views.authors_list, name = "authors_list"),
 
-    # GET a single author by UUID 
-    path("api/authors/<uuid:author_serial>/", api_views.author_detail, name = "author_detail"),
+    # GET/PUT a single author by UUID
+    path("api/authors/<uuid:author_identifier>/", api_views.author_detail, name = "author_detail"),
 
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
 
     path("authors/<uuid:author_serial>/follow/", views.follow_author_view, name = "follow_author"),
+
+    # GET (local) get a list of authors who author_serial is following
+    path("api/authors/<uuid:author_serial>/following", api_views.author_following, name = "author_following"),
+
+    # DELETE/GET/PUT (remote) update, create or check a specific follow status
+    path("api/authors/<uuid:author_serial>/following/<path:foreign_author_fqid>", api_views.author_following_user, name = "author_following_user")
+
 ]

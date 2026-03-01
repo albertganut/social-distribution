@@ -13,17 +13,24 @@ class AuthorsAPITest(TestCase):
                 username=f"user{i}",
                 password="password"
             )
-            author = Author.objects.create(
+            
+            """author = Author.objects.create(
                 user=user,
                 username=f"user{i}",
                 display_name=f"Author {i}",
                 github=f"http://github.com/user{i}",
                 profile_image="https://example.com/img.png"
-            )
+            )""" # since signals.py auto creates author now
+
+            user.author.display_name = f"Author {i}"
+            user.author.github = f"http://github.com/user{i}"
+            user.author.profile_image = "https://example.com/img.png"
+            user.author.save()
 
             if (i == 1):
                 self.user = user
-                self.author = author
+                self.author = user.author
+                
 
     def test_get_authors_default(self):
         response = self.client.get("/api/authors/")
@@ -105,7 +112,7 @@ class AuthorsAPITest(TestCase):
 
         self.author.refresh_from_db()
         self.assertEqual(self.author.display_name, "New Name")
-        self.assertEqual(self.author.github, "http://github.com/newuser")
+        self.assertEqual(self.author.github, "http://github.com/newname")
         self.assertEqual(self.author.profile_image, "https://example.com/new.png")
 
     def test_put_single_author_no_login(self):
@@ -113,7 +120,7 @@ class AuthorsAPITest(TestCase):
         url = f"/api/authors/{self.author.id}/"
         content = {
             "displayName": "New Name",
-            "github": "http://github.com/newname",
+            "github": "http://github.com/newuser",
             "profileImage": "https://example.com/new.png"
         }
 
