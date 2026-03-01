@@ -29,6 +29,10 @@ def create_entry(request):
     
     return render(request, 'create_entry.html', {'form': form})
 
+def user_is_author_owner(request_user, author):
+    '''Helper function to check if the logged-in user is the owner of the given author profile.'''
+    return request_user.is_authenticated and author.user == request_user
+
 #story #28: view stream story #21: Stream shows all posts except deleted 
 def stream_view(request):
     #filtering out deleted (#62) 
@@ -118,9 +122,15 @@ def author_profile(request, author_serial):
 
 
 # story #7: authors can edit their profile
-# TODO: @login_required ----------Implement when we do authentication and Logins
+@login_required
 def edit_profile_view(request, pk):
+
+
     author = get_object_or_404(Author, id=pk)
+
+    #Security check to ensure users cannot edit others profiles
+    if author.user != request.user:
+        return HttpResponseForbidden("You cannot edit someone else's profile.")
 
     if request.method == "POST":
         form = AuthorProfileForm(request.POST, instance=author)
@@ -135,12 +145,13 @@ def edit_profile_view(request, pk):
     return render(request, "edit_profile_view.html", {"form": form, "author": author, "entries": entries})
 
 #US #17 Authors can delete their posts (soft delete by setting visibility to DELETED)
+@login_required
 @require_POST
 def delete_entry_view(request, pk):
     entry = get_object_or_404(Entry, pk=pk)
     current_author = Author.objects.first()  # TODO: replace with auth
 
-    if entry.author != current_author:
+    if entry.author.user != request.user:
         return HttpResponseForbidden("You cannot delete someone else's post.")
 
     entry.visibility = "DELETED"

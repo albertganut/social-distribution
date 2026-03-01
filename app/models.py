@@ -3,6 +3,7 @@ import base64
 from django.db import models
 from django.utils import timezone
 
+
 class Author(models.Model):
 
     user = models.OneToOneField('auth.User', on_delete=models.CASCADE, null=True, blank=True) # link to Django's built-in User model for authentication
