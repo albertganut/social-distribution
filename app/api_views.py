@@ -9,12 +9,16 @@ from urllib.parse import urlparse
 from django.http import JsonResponse, HttpResponse, HttpResponseNotFound, HttpResponseForbidden, HttpResponseBadRequest
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
+from django.contrib.auth.decorators import login_required
 from django.utils import timezone
 from django.core.paginator import Paginator
 from django.db.models import Q
 from django.conf import settings
+from django.shortcuts import get_object_or_404
 import requests
-from .models import Author, Entry, Comment, Follow 
+from .models import Author, Entry, Comment, Follow
+from urllib.parse import unquote
+
 
 
 def get_base_url(request):
@@ -575,36 +579,83 @@ def authors_list(request):
     })
 
 @require_http_methods(["GET", "PUT"])
-def author_detail(request, author_serial):
+def author_detail(request, author_identifier):
     """
     GET /api/authors/{AUTHOR_SERIAL} - Returns the JSON object for a specific author, or 404 if not found
     PUT /api/authors/{AUTHOR_SERIAL} - Update author (must be authenticated as that author), returns the updated author
+    TODO GET /api/authors/{AUTHOR_FQID} - for remote access to json obj of author
     """
 
-    # tries to get the author from the DB, returns 404 if not found
-    try:
-        author = Author.objects.get(id = author_serial)
-    except Author.DoesNotExist:
-        return JsonResponse({"error": "Author not found"}, status = 404)
-    
-    if request.method == "GET":
-        return JsonResponse(serialize_author(author, request))
-    elif request.method == "PUT":
+    author_identifier = unquote(author_identifier)
 
-        if not request.user.is_authenticated or request.user != author.user: # when auth is implemented this shuold work? or call get_authenticated_author whatever we choose to do
-            return JsonResponse({"error": "Unauthorized"}, status=401)
+    if (author_identifier.startswith("http")):
+        # Remote author - process the identifier to find the normal ID then return that
+        # dont need basic auth for this
+        pass
+
+    else:
 
         try:
-            data = json.loads(request.body)
-        except json.JSONDecodeError:
-            return JsonResponse({"error": "Invalid JSON"}, status=400)
+            author = Author.objects.get(id = author_identifier)
+        except Author.DoesNotExist:
+            return JsonResponse({"error": "Author not found"}, status = 404)
+        
+        if request.method == "GET":
+            return JsonResponse(serialize_author(author, request))
+        
+        elif request.method == "PUT":
 
-        if "displayName" in data:
-            author.display_name = data["displayName"]
-        if "github" in data:
-            author.github = data["github"]
-        if "profileImage" in data:
-            author.profile_image = data["profileImage"]
+            if not request.user.is_authenticated or request.user != author.user:
+                return JsonResponse({"error": "Unauthorized"}, status=401)
 
-        author.save()
-        return JsonResponse(serialize_author(author, request))
+            try:
+                data = json.loads(request.body)
+            except json.JSONDecodeError:
+                return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+            if "displayName" in data:
+                author.display_name = data["displayName"]
+            if "github" in data:
+                author.github = data["github"]
+            if "profileImage" in data:
+                author.profile_image = data["profileImage"]
+
+            author.save()
+            return JsonResponse(serialize_author(author, request))
+
+@require_http_methods(["GET"])
+@login_required
+def author_following(request, author_serial):
+    # warning: no pagination
+
+    author = get_object_or_404(Author, id = author_serial)
+
+    if (request.user != author.user):
+        return JsonResponse({"error": "Forbidden"}, status = 403)
+        
+    followings = Follow.objects.filter(follower_id=author.id)
+    following_list = []
+
+    for f in followings:
+        if f.followee_id:
+            # local
+            followee = Author.objects.get(id=f.followee_id)
+            following_list.append(serialize_author(followee, request))
+        else:
+            # remote
+            following_list.append({
+                "id": f.followee_fqid,
+                "type": "author",
+                #"host": f.followee_fqid.split("") TODO
+            })
+
+    return JsonResponse({"type": "following", "authors": following_list})
+
+@require_http_methods(["DELETE", "GET", "PUT"])
+@login_required
+def author_following_user(request, author_serial):
+
+    """
+        https://uofa-cmput404.github.io/general/project.html#following-api
+    """
+    pass
