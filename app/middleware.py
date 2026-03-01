@@ -6,7 +6,10 @@ This middle ware is used to force users to the login screen when they open the a
 and to redirect them to the stream page after they log in. It also redirects users to the 
 login page if they try to access any page that requires authentication without being logged in.
 '''
-EXEMPT_URLS = ['/login/', '/logout/', '/admin/']  # add any other URLs that should be accessible without authentication']
+EXEMPT_URLS = ['/login/', 
+            '/logout/', 
+            '/admin/',
+            '/signup/']  # add any other URLs that should be accessible without authentication']
 
 class LoginRequiredMiddleware:
     '''

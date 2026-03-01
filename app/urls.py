@@ -3,6 +3,9 @@ from . import views
 from . import api_views
 
 urlpatterns = [
+    # For signing up new users
+    path("signup/", views.signup_view, name="signup"),
+
     #story #28: home stream
     path('', views.stream_view, name='stream'),
     

@@ -1,4 +1,7 @@
 import base64
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.models import User
+from django.contrib.auth import login, authenticate
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
@@ -120,6 +123,18 @@ def author_profile(request, author_serial):
         "is_self": is_self
     })
 
+def signup_view(request):
+    if request.method == 'POST':
+        form = UserCreationForm(request.POST)
+        if form.is_valid():
+            user = form.save()
+            login(request, user)
+
+            author = Author.objects.get(user=user, username=user.username)
+            return redirect("edit_profile_view", pk=author.id)
+    else:
+        form = UserCreationForm()
+    return render(request, 'signup.html', {'form': form})
 
 # story #7: authors can edit their profile
 @login_required
@@ -143,6 +158,8 @@ def edit_profile_view(request, pk):
     entries = Entry.objects.filter(author=author, visibility='PUBLIC')
 
     return render(request, "edit_profile_view.html", {"form": form, "author": author, "entries": entries})
+
+
 
 #US #17 Authors can delete their posts (soft delete by setting visibility to DELETED)
 @login_required
