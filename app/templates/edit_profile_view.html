@@ -6,13 +6,31 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Edit Profile - {{ author.display_name|default:author.username }}</title>
-    <link rel="stylesheet" href="{% static 'css/style.css' %}">
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
 </head>
 <body>
+    <nav class="main-nav">
+        <a href="{% url 'stream' %}" class="nav-brand">Social Distribution</a>
+        <div class="nav-links">
+            <a href="{% url 'stream' %}">Stream</a>
+            <a href="{% url 'public_stream_view' %}">Public</a>
+            <a href="{% url 'create_entry' %}">Create Post</a>
+            {% if user.is_authenticated %}
+            <form action="{% url 'logout' %}" method="post" class="nav-logout">
+                {% csrf_token %}
+                <button type="submit" class="nav-link-btn">Log out</button>
+            </form>
+            {% else %}
+            <a href="{% url 'login' %}">Login</a>
+            <a href="{% url 'signup' %}">Sign up</a>
+            {% endif %}
+        </div>
+    </nav>
+    <div class="main-content">
     <div class="container">
         <header>
             <h1>Edit Profile</h1>
-            <a href="{% url 'stream' %}">Back to Stream</a>
+            <a href="{% url 'stream' %}" class="back-link">Back to Stream</a>
         </header>
         <hr>
 
@@ -52,9 +70,9 @@
         <h2>Public Entries</h2>
         {% for entry in entries %}
             {% if request.user == entry.author.user %}
-                <form method="post" action="{% url 'delete_entry' entry.uuid %}">
+                <form method="post" action="{% url 'delete_entry' entry.uuid %}" style="display:inline;">
                     {% csrf_token %}
-                    <button type="submit">Delete Post</button>
+                    <button type="submit" class="btn-danger">Delete Post</button>
                 </form>
             {% endif %}
             <div class="entry-preview">
@@ -73,6 +91,7 @@
         {% empty %}
             <p>No public entries yet.</p>
         {% endfor %}
+    </div>
     </div>
 </body>
 </html>

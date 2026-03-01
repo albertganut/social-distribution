@@ -2,16 +2,33 @@
 {% load markdown_extras %}
 
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Public Posts</title>
-    
-    <link rel="stylesheet" href="/static/css/stream.css">
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
 </head>
 
 <body>
+    <nav class="main-nav">
+        <a href="{% url 'stream' %}" class="nav-brand">Social Distribution</a>
+        <div class="nav-links">
+            <a href="{% url 'stream' %}">Stream</a>
+            <a href="{% url 'public_stream_view' %}">Public</a>
+            <a href="{% url 'create_entry' %}">Create Post</a>
+            {% if user.is_authenticated %}
+            <form action="{% url 'logout' %}" method="post" class="nav-logout">
+                {% csrf_token %}
+                <button type="submit" class="nav-link-btn">Log out</button>
+            </form>
+            {% else %}
+            <a href="{% url 'login' %}">Login</a>
+            <a href="{% url 'signup' %}">Sign up</a>
+            {% endif %}
+        </div>
+    </nav>
+    <div class="main-content">
     <div class="container">
         <header class="stream-header">
             <h1>Public Posts</h1>
@@ -61,6 +78,7 @@
             <p>No public posts available.</p>
         </div>
         {% endfor %}
+    </div>
     </div>
 </body>
 </html>

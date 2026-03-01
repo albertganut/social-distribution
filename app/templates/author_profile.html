@@ -1,12 +1,33 @@
 {% load static %}
 {% load markdown_extras %}
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ author.display_name|default:author.username }}'s Profile</title>
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
 </head>
 <body>
+
+<nav class="main-nav">
+    <a href="{% url 'stream' %}" class="nav-brand">Social Distribution</a>
+    <div class="nav-links">
+        <a href="{% url 'stream' %}">Stream</a>
+        <a href="{% url 'public_stream_view' %}">Public</a>
+        <a href="{% url 'create_entry' %}">Create Post</a>
+        {% if user.is_authenticated %}
+        <form action="{% url 'logout' %}" method="post" class="nav-logout">
+            {% csrf_token %}
+            <button type="submit" class="nav-link-btn">Log out</button>
+        </form>
+        {% else %}
+        <a href="{% url 'login' %}">Login</a>
+        <a href="{% url 'signup' %}">Sign up</a>
+        {% endif %}
+    </div>
+</nav>
+<div class="main-content">
 
 <h1>{{ author.display_name|default:author.username }}</h1>
 
@@ -27,12 +48,10 @@
 {% if request.user == author.user %}
 <!-- show "Edit Profile" button when viewing your own profile -->
 <p>
-    <a href="{% url 'edit_profile_view' author.id %}">
-        <button>Edit Profile</button>
-    </a>
-    <form action="{% url 'logout' %}" method="post">
+    <a href="{% url 'edit_profile_view' author.id %}" class="btn">Edit Profile</a>
+    <form action="{% url 'logout' %}" method="post" style="display:inline;">
     {% csrf_token %}
-    <button type="submit">Log out</button>
+    <button type="submit" class="btn secondary">Log out</button>
 </form>
 </p>
 {% else %}
@@ -40,7 +59,7 @@
 <p>
     <form method="post" action="{% url 'follow_author' author.id %}">
         {% csrf_token %}
-        <button type="submit">
+        <button type="submit" class="btn">
             {% if is_following %}Unfollow{% else %}Follow{% endif %}
         </button>
     </form>
@@ -54,12 +73,12 @@
 {% for entry in entries %}
     {% if request.user == entry.author.user %}
     <!-- only show delete button on your own posts -->
-    <form method="post" action="{% url 'delete_entry' entry.uuid %}">
+    <form method="post" action="{% url 'delete_entry' entry.uuid %}" style="display:inline;">
         {% csrf_token %}
-        <button type="submit">Delete Post</button>
+        <button type="submit" class="btn-danger">Delete Post</button>
     </form>
     {% endif %}
-    <div>
+    <div class="entry">
         <h3>{{ entry.title }}</h3>
         <p><small>{{ entry.published }}</small></p>
 
@@ -76,5 +95,6 @@
     <p>No public entries yet.</p>
 {% endfor %}
 
+</div>
 </body>
 </html>
