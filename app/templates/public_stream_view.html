@@ -52,7 +52,7 @@
 
                 <div class="meta">
                     <span class="author">
-                        By {{ entry.author.display_name }}
+                        By <a href="{% url 'author_profile' entry.author.id %}">{{ entry.author.display_name|default:entry.author.username }}</a>
                     </span>
                     <span class="date">
                         {{ entry.published }}
