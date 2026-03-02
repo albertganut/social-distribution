@@ -20,6 +20,9 @@ from django.shortcuts import get_object_or_404
 import requests
 from .models import Author, Entry, Comment, Follow, Node, FollowRequest
 from urllib.parse import unquote
+from rest_framework.decorators import api_view
+from drf_yasg.utils import swagger_auto_schema
+from drf_yasg import openapi
 
 def authenticate_remote_node(request):
     auth_header = request.headers.get("Authorization")
@@ -169,8 +172,23 @@ def forward_to_inbox(comment_obj, target_author_fqid, request):
         return False
 
 
+@swagger_auto_schema(
+    method='post',
+    operation_description="Create a comment on an entry",
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        required=['type', 'entry', 'comment'],
+        properties={
+            'type': openapi.Schema(type=openapi.TYPE_STRING, default='comment'),
+            'entry': openapi.Schema(type=openapi.TYPE_STRING, description='Entry FQID'),
+            'comment': openapi.Schema(type=openapi.TYPE_STRING),
+            'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
+        }
+    ),
+    responses={201: openapi.Response('Comment created'), 400: 'Bad request', 401: 'Unauthorized'}
+)
 @csrf_exempt
-@require_http_methods(["POST"])
+@api_view(['POST'])
 def create_comment(request, author_serial):
     """
     POST /api/authors/{AUTHOR_SERIAL}/commented
@@ -358,8 +376,20 @@ def handle_inbox_follow(author, follow_obj, request):
         )
 
 
+@swagger_auto_schema(
+    method='post',
+    operation_description="Receive items in author's inbox (comments, entries, follow requests, etc.)",
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        required=['type'],
+        properties={
+            'type': openapi.Schema(type=openapi.TYPE_STRING, description='Type: comment, entry, or follow'),
+        }
+    ),
+    responses={200: openapi.Response('Item received'), 400: 'Bad request', 404: 'Author not found'}
+)
 @csrf_exempt
-@require_http_methods(["POST"])
+@api_view(['POST'])
 def inbox(request, author_serial):
     """
     POST /api/authors/{AUTHOR_SERIAL}/inbox
@@ -393,7 +423,16 @@ def inbox(request, author_serial):
         return JsonResponse({"error": str(e)}, status=500)
 
 
-@require_http_methods(["GET"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Get comments for a specific entry with pagination",
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
+    ],
+    responses={200: openapi.Response('Comments list'), 404: 'Entry not found', 403: 'Forbidden'}
+)
+@api_view(['GET'])
 def get_entry_comments(request, author_serial, entry_serial):
     """
     GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
@@ -445,7 +484,16 @@ def get_entry_comments(request, author_serial, entry_serial):
         return JsonResponse({"error": str(e)}, status=500)
 
 
-@require_http_methods(["GET"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Get comments for an entry by FQID with pagination",
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
+    ],
+    responses={200: openapi.Response('Comments list'), 404: 'Entry not found', 403: 'Forbidden'}
+)
+@api_view(['GET'])
 def get_entry_comments_by_fqid(request, entry_fqid_encoded):
     """
     GET /api/entries/{ENTRY_FQID}/comments
@@ -506,7 +554,12 @@ def get_entry_comments_by_fqid(request, entry_fqid_encoded):
         return JsonResponse({"error": str(e)}, status=500)
 
 
-@require_http_methods(["GET"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Get stream of entries with visibility rules. Author can always see their own entries (except DELETED).",
+    responses={200: openapi.Response('Stream of entries')}
+)
+@api_view(['GET'])
 def stream_api(request):
     """
     GET /api/stream
@@ -541,7 +594,16 @@ def stream_api(request):
     }, safe=False)
 
 
-@require_http_methods(["GET"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Returns a JSON list of all authors on this node with pagination",
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Authors per page", type=openapi.TYPE_INTEGER, default=5),
+    ],
+    responses={200: openapi.Response('List of authors')}
+)
+@api_view(['GET'])
 def authors_list(request):
     """
     GET /api/authors/
@@ -573,7 +635,26 @@ def authors_list(request):
         "num_pages": paginator.num_pages
     })
 
-@require_http_methods(["GET", "PUT"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Returns the JSON object for a specific author",
+    responses={200: openapi.Response('Author object'), 404: 'Author not found'}
+)
+@swagger_auto_schema(
+    method='put',
+    operation_description="Update author (must be authenticated as that author)",
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        properties={
+            'displayName': openapi.Schema(type=openapi.TYPE_STRING),
+            'github': openapi.Schema(type=openapi.TYPE_STRING),
+            'profileImage': openapi.Schema(type=openapi.TYPE_STRING),
+            'profileDescription': openapi.Schema(type=openapi.TYPE_STRING),
+        }
+    ),
+    responses={200: openapi.Response('Updated author object'), 401: 'Unauthorized'}
+)
+@api_view(['GET', 'PUT'])
 def author_detail(request, author_identifier):
     """
     GET /api/authors/{AUTHOR_SERIAL} - Returns the JSON object for a specific author, or 404 if not found
@@ -624,7 +705,12 @@ def author_detail(request, author_identifier):
         author.save()
         return JsonResponse(serialize_author(author, request))
 
-@require_http_methods(["GET"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Get a list of authors that the specified author is following",
+    responses={200: openapi.Response('Following list'), 403: 'Forbidden', 404: 'Author not found'}
+)
+@api_view(['GET'])
 def author_following(request, author_serial):
     # warning: no pagination
 
@@ -651,7 +737,22 @@ def author_following(request, author_serial):
 
     return JsonResponse({"type": "following", "following": following_list})
 
-@require_http_methods(["DELETE", "GET", "PUT"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Check if author is following another author",
+    responses={200: openapi.Response('Following status'), 403: 'Forbidden'}
+)
+@swagger_auto_schema(
+    method='put',
+    operation_description="Follow another author",
+    responses={200: openapi.Response('Follow request sent'), 403: 'Forbidden'}
+)
+@swagger_auto_schema(
+    method='delete',
+    operation_description="Unfollow another author",
+    responses={200: openapi.Response('Unfollowed'), 403: 'Forbidden'}
+)
+@api_view(['DELETE', 'GET', 'PUT'])
 def author_following_user(request, author_serial, foreign_author_fqid):
     """
         only local
@@ -710,7 +811,12 @@ def are_friends(fqid_a, fqid_b):
 def is_following(fqid_a, fqid_b):
     return Follow.objects.filter(follower_fqid=fqid_a, followee_fqid=fqid_b).exists()
 
-@require_http_methods(["GET"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Returns a list of all authors who follow the given author",
+    responses={200: openapi.Response('Followers list'), 403: 'Forbidden', 404: 'Author not found'}
+)
+@api_view(['GET'])
 def author_followers(request, author_serial):
     """
     GET /api/authors/<serial>/followers
@@ -735,8 +841,23 @@ def author_followers(request, author_serial):
     return JsonResponse({"type": "followers", "followers": followers_list})
 
 
+@swagger_auto_schema(
+    method='get',
+    operation_description="Check if foreign author is following the specified author",
+    responses={200: openapi.Response('Follower info'), 404: 'Not a follower', 403: 'Forbidden'}
+)
+@swagger_auto_schema(
+    method='put',
+    operation_description="Add foreign as a follower (used by local authors to accept follow requests)",
+    responses={200: openapi.Response('Follower added'), 403: 'Forbidden'}
+)
+@swagger_auto_schema(
+    method='delete',
+    operation_description="Author removes a follower (deny follow request)",
+    responses={200: openapi.Response('Follower removed'), 404: 'Not a follower', 403: 'Forbidden'}
+)
 @csrf_exempt
-@require_http_methods(["DELETE", "GET", "PUT"])
+@api_view(['DELETE', 'GET', 'PUT'])
 def author_followers_user(request, author_serial, foreign_author_fqid):
     """
     GET    /api/authors/<serial>/followers/<foreign_fqid> - check if foreign is following author (200 or 404)
@@ -796,15 +917,45 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
         return JsonResponse({"error": "Not a follower"}, status=404)
 
 
-@require_http_methods(["GET"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Get list of pending follow requests for the author",
+    responses={200: openapi.Response('Follow requests list'), 403: 'Forbidden', 404: 'Author not found'}
+)
+@api_view(['GET'])
 def author_follow_requests(request, author_serial):
     """
     just return the filtered FollowRequest(s)
     """
     pass
 
+@swagger_auto_schema(
+    method='get',
+    operation_description="Retrieve a single entry",
+    responses={200: openapi.Response('Entry object'), 404: 'Entry not found', 403: 'Forbidden'}
+)
+@swagger_auto_schema(
+    method='put',
+    operation_description="Update an entry (author only)",
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        properties={
+            'title': openapi.Schema(type=openapi.TYPE_STRING),
+            'description': openapi.Schema(type=openapi.TYPE_STRING),
+            'content': openapi.Schema(type=openapi.TYPE_STRING),
+            'contentType': openapi.Schema(type=openapi.TYPE_STRING),
+            'visibility': openapi.Schema(type=openapi.TYPE_STRING),
+        }
+    ),
+    responses={200: openapi.Response('Updated entry'), 403: 'Forbidden', 400: 'Bad request'}
+)
+@swagger_auto_schema(
+    method='delete',
+    operation_description="Soft-delete an entry (author only)",
+    responses={200: openapi.Response('Entry deleted'), 403: 'Forbidden', 404: 'Entry not found'}
+)
 @csrf_exempt
-@require_http_methods(["GET", "PUT", "DELETE"])
+@api_view(['GET', 'PUT', 'DELETE'])
 def entry_detail(request, author_serial, entry_serial):
     """
     GET    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - retrieve a single entry
@@ -879,7 +1030,12 @@ def entry_detail(request, author_serial, entry_serial):
         return JsonResponse({"message": "Entry deleted"}, status=200)
     
 
-@require_http_methods(["GET"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Get the public entry by FQID (friends only must be authenticated)",
+    responses={200: openapi.Response('Entry object'), 404: 'Entry not found', 403: 'Forbidden'}
+)
+@api_view(['GET'])
 def entry_by_fqid(request, entry_fqid):
     entry = get_object_or_404(Entry, entry_fqid)
 
@@ -887,7 +1043,31 @@ def entry_by_fqid(request, entry_fqid):
         return JsonResponse({"error": "Entry not found"}, status=404)
     # TODO finish
 
-@require_http_methods(["GET", "POST"])
+@swagger_auto_schema(
+    method='get',
+    operation_description="Get entries for an author with visibility rules. If authenticated as that author, return all except DELETED. If not authenticated, only PUBLIC entries.",
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Entries per page", type=openapi.TYPE_INTEGER, default=5),
+    ],
+    responses={200: openapi.Response('Entries list'), 404: 'Author not found'}
+)
+@swagger_auto_schema(
+    method='post',
+    operation_description="Create a new entry (author only)",
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        properties={
+            'title': openapi.Schema(type=openapi.TYPE_STRING),
+            'description': openapi.Schema(type=openapi.TYPE_STRING),
+            'content': openapi.Schema(type=openapi.TYPE_STRING),
+            'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
+            'visibility': openapi.Schema(type=openapi.TYPE_STRING, default='PUBLIC'),
+        }
+    ),
+    responses={201: openapi.Response('Entry created'), 403: 'Forbidden', 400: 'Bad request'}
+)
+@api_view(['GET', 'POST'])
 def author_entries(request, author_serial):
     """
     GET /api/authors/{AUTHOR_SERIAL}/entries
