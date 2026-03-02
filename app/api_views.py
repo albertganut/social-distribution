@@ -633,7 +633,10 @@ def author_following(request, author_serial):
     if (request.user != author.user):
         return JsonResponse({"error": "Forbidden"}, status = 403)
         
-    followings = Follow.objects.filter(follower_fqid=author.fqid)
+    follower_fqid = get_author_fqid(author, request)
+    followings = Follow.objects.filter(
+        Q(follower_id=author.id) | Q(follower_fqid=follower_fqid)
+    ).distinct()
     following_list = []
 
     for f in followings:
@@ -677,8 +680,11 @@ def author_following_user(request, author_serial, foreign_author_fqid):
         follow, created = Follow.objects.get_or_create(
             follower_fqid=follower_fqid,
             followee_fqid=foreign_author_fqid,
-            follower_id=author.id,
+            defaults={"follower_id": author.id},
         )
+        if not follow.follower_id:
+            follow.follower_id = author.id
+            follow.save(update_fields=["follower_id"])
         if created:
             # TODO post to their inbox if different node
             pass
