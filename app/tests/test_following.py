@@ -39,7 +39,7 @@ class FollowingAPITest(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["type"], "following")
-        self.assertEqual(len(data["authors"]), 0)
+        self.assertEqual(len(data["following"]), 0)
 
 
     def test_put_following_creates_follow(self):
@@ -65,8 +65,8 @@ class FollowingAPITest(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        self.assertEqual(len(data["authors"]), 1)
-        self.assertEqual(data["authors"][0]["id"], self.author2.fqid)
+        self.assertEqual(len(data["following"]), 1)
+        self.assertEqual(data["following"][0]["id"], self.author2.fqid)
 
     def test_get_single_following_true_false(self):
         self.client.login(username="user1", password="password1")

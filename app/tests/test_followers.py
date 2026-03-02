@@ -54,8 +54,8 @@ class FollowersAPITest(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
 
-        self.assertEqual(len(data["authors"]), 1)
-        self.assertEqual(data["authors"][0]["id"], self.author2.fqid)
+        self.assertEqual(len(data["followers"]), 1)
+        self.assertEqual(data["followers"][0]["id"], self.author2.fqid)
 
 
     def test_get_single_follower_404_when_not_following(self):

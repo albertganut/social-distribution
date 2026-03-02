@@ -18,7 +18,7 @@ from django.db.models import Q
 from django.conf import settings
 from django.shortcuts import get_object_or_404
 import requests
-from .models import Author, Entry, Comment, Follow, Node
+from .models import Author, Entry, Comment, Follow, Node, FollowRequest
 from urllib.parse import unquote
 
 def authenticate_remote_node(request):
@@ -697,6 +697,8 @@ def author_detail(request, author_identifier):
             author.github = data["github"]
         if "profileImage" in data:
             author.profile_image = data["profileImage"]
+        if "profileDescription" in data:
+            author.profile_description = data["profileDescription"]
 
         author.save()
         return JsonResponse(serialize_author(author, request))
@@ -723,15 +725,15 @@ def author_following(request, author_serial):
             following_list.append({
                 "id": f.followee_fqid,
                 "type": "author",
-                #"host": TODO add more fields
+                # TODO add more fields
             })
 
-    return JsonResponse({"type": "following", "authors": following_list})
+    return JsonResponse({"type": "following", "following": following_list})
 
 @require_http_methods(["DELETE", "GET", "PUT"])
 def author_following_user(request, author_serial, foreign_author_fqid):
     """
-        
+        only local
     """
     foreign_author_fqid = unquote(foreign_author_fqid)
 
@@ -754,13 +756,13 @@ def author_following_user(request, author_serial, foreign_author_fqid):
         follow, created = Follow.objects.get_or_create(
             follower_fqid=follower_fqid,
             followee_fqid=foreign_author_fqid,
-            #follower_id=author.id,
-            #followee_id=foreign_author_fqid.strip("/").split("/")[-1]
+            follower_id=author.id,
         )
         if created:
-            # post to their inbox, or create locally
+            # TODO post to their inbox if different node
             pass
-            # return JsonResponse({"following":"true", "message":"sent follow request"})
+
+            return JsonResponse({"following":"true", "message":"Sent follow request"})
 
         return JsonResponse({"following":"true", "message": "Already following"})
 
@@ -793,10 +795,9 @@ def author_followers(request, author_serial):
     """
     author = get_object_or_404(Author, id=author_serial)
 
-    from .views import assign_author_urls
-    if not author.fqid:
-        assign_author_urls(author, request)
-
+    if (request.user != author.user):
+        return JsonResponse({"error": "Forbidden"}, status = 403)
+    
     follows = Follow.objects.filter(followee_fqid=author.fqid)
     followers_list = []
 
@@ -808,7 +809,7 @@ def author_followers(request, author_serial):
             # remote author — return minimal object
             followers_list.append({"type": "author", "id": f.follower_fqid})
 
-    return JsonResponse({"type": "followers", "authors": followers_list})
+    return JsonResponse({"type": "followers", "followers": followers_list})
 
 
 @csrf_exempt
@@ -821,10 +822,15 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
     """
     author = get_object_or_404(Author, id=author_serial)
 
-    from .views import assign_author_urls
-    if not author.fqid:
-        assign_author_urls(author, request)
+    is_local_author = request.user == author.user
+    is_remote_node = authenticate_remote_node(request)
 
+    if (is_remote_node and request.method != "GET"):
+        return JsonResponse({"error": "Method not allowed"}, status = 405)
+
+    if (not is_remote_node and not is_local_author):
+        return JsonResponse({"error": "Forbidden"}, status = 403)
+    
     foreign_author_fqid = unquote(foreign_author_fqid)
 
     follow = Follow.objects.filter(
@@ -834,15 +840,16 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
 
     if request.method == "GET":
         if follow:
-            foreign_author = Author.objects.filter(fqid=foreign_author_fqid).first()
+            foreign_author = Author.objects.get(fqid=foreign_author_fqid)
             if foreign_author:
                 return JsonResponse(serialize_author(foreign_author, request))
             return JsonResponse({"type": "author", "id": foreign_author_fqid})
         return JsonResponse({"error": "Not a follower"}, status=404)
 
-    elif request.method == "PUT":
-        # used by remote nodes to register that foreign_author is now following author
+    elif request.method == "PUT" and is_local_author:
+        # used by only local authors to accept follow requests
         if not follow:
+            # TODO check for follow request object before doing below
             foreign_local = Author.objects.filter(fqid=foreign_author_fqid).first()
             Follow.objects.create(
                 follower_id=foreign_local.id if foreign_local else None,
@@ -852,11 +859,20 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
             )
         return JsonResponse({"message": "Follower added"}, status=200)
 
-    elif request.method == "DELETE":
-        # author removes a follower from their followers list
-        if not request.user.is_authenticated or request.user != author.user:
-            return JsonResponse({"error": "Unauthorized"}, status=401)
+    elif request.method == "DELETE" and is_local_author:
+        # local author removes a follower from their followers list
+        # TODO (REQUIRED) also check for a follow request object and delete it if so
+        """
+        REQUIRED: Used by AUTHOR_SERIAL to deny follow request.
+        OPTIONAL: Used to revoke follow request once it's already been accepted. (There's no user story for revoking follow requests after they're accepted.)
+        Must return 404 if there is no matching follow request or follower.
+        """
         if follow:
             follow.delete()
             return JsonResponse({"message": "Follower removed"}, status=200)
         return JsonResponse({"error": "Not a follower"}, status=404)
+
+
+@require_http_methods(["GET"])
+def author_follow_requests(request, author_serial):
+    pass

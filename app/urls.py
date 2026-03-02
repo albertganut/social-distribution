@@ -52,31 +52,51 @@ urlpatterns = [
     # GET /api/authors/{AUTHOR_SERIAL}/entries
     path('api/authors/<uuid:author_serial>/entries', api_views.author_entries_api, name='author_entries_api'),
 
-    # GET/POST collection of authors (API)
-    path("api/authors/", api_views.authors_list, name = "authors_list"),
-
-    # GET/PUT a single author by UUID
-    path("api/authors/<uuid:author_identifier>/", api_views.author_detail, name = "author_detail"),
-
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
 
     path("authors/<uuid:author_serial>/follow/", views.follow_author_view, name = "follow_author"),
 
     # issue #38: approve or deny a pending follow request
-    path("authors/<uuid:author_serial>/follow-requests/<uuid:request_id>/approve/", views.approve_follow_request_view, name="approve_follow_request"),
-    path("authors/<uuid:author_serial>/follow-requests/<uuid:request_id>/deny/", views.deny_follow_request_view, name="deny_follow_request"),
+    path("authors/<uuid:author_serial>/follow_requests/<uuid:request_id>/approve/", views.approve_follow_request_view, name="approve_follow_request"),
+    path("authors/<uuid:author_serial>/follow_requests/<uuid:request_id>/deny/", views.deny_follow_request_view, name="deny_follow_request"),
 
-    # GET (local) get a list of authors who author_serial is following
+###
+### API VIEWS (in order on canvas) https://uofa-cmput404.github.io/general/project.html#api-endpoints
+###
+
+    ### AUTHORS API
+    # GET collection of authors (local/remote)
+    path("api/authors/", api_views.authors_list, name = "authors_list"),
+
+    ### SINGLE AUTHORS API
+    # GET/PUT a single author by UUID (local - GET PUT, remote - GET)
+    path("api/authors/<uuid:author_identifier>/", api_views.author_detail, name = "author_detail"),
+
+    ### FOLLOWING API
+    # GET a list of authors who author_serial is following (local)
     path("api/authors/<uuid:author_serial>/following", api_views.author_following, name = "author_following"),
 
-    # DELETE/GET/PUT (remote) update, create or check a specific follow status
+    # DELETE/GET/PUT check, create, or delete a follow on a specific user (local)
     path("api/authors/<uuid:author_serial>/following/<path:foreign_author_fqid>", api_views.author_following_user, name = "author_following_user"),
 
-    # GET list of followers for an author
+    ### FOLLOWERS API
+    # GET a list of authors who are following author_serial (local)
     path("api/authors/<uuid:author_serial>/followers", api_views.author_followers, name="author_followers"),
 
-    # GET/PUT/DELETE a specific follower relationship
+    # GET/PUT/DELETE a specific follower relationship (local - GET PUT DELETE, remote - GET)
     path("api/authors/<uuid:author_serial>/followers/<path:foreign_author_fqid>", api_views.author_followers_user, name="author_followers_user"),
 
+    ### FOLLOW REQUEST API
+    # GET the list of authors that want to follow author_serial (local)
+    path("api/authors/<uuid:author_serial>/follow_requests", api_views.author_follow_requests, name = "author_follow_requests"),
+
+    # POST send a follow request to author_serial
+    # Uses api/authors/<uuid:author_serial>/inbox
+
+    ### ENTRIES API
+
+    ### IMAGE ENTRIES
+
+    ### COMMENTS API
 ]
