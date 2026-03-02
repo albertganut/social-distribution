@@ -661,7 +661,7 @@ def author_following(request, author_serial):
     if (request.user != author.user):
         return JsonResponse({"error": "Forbidden"}, status = 403)
         
-    followings = Follow.objects.filter(follower_id=author.id)
+    followings = Follow.objects.filter(follower_fqid=author.fqid)
     following_list = []
 
     for f in followings:
