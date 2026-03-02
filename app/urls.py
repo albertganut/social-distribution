@@ -27,6 +27,12 @@ urlpatterns = [
     #Story #17: authors can delete their posts (soft delete by setting visibility to DELETED)
     path('entry/<uuid:pk>/delete/', views.delete_entry_view, name='delete_entry'),
 
+    # issue #20: authors can edit their own entries
+    path('entry/<uuid:pk>/edit/', views.edit_entry_view, name='edit_entry'),
+
+    # GET/PUT/DELETE a single entry by serial (spec: authors cannot modify others' entries)
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/', api_views.entry_single_api, name='entry_single_api'),
+
     # API endpoints for comments and inbox
     # POST /api/authors/{AUTHOR_SERIAL}/commented
     path('api/authors/<uuid:author_serial>/commented', api_views.create_comment, name='create_comment'),

@@ -289,3 +289,29 @@ def deny_follow_request_view(request, author_serial, request_id):
 
     follow_request.delete()
     return redirect("author_profile", author_serial=author_serial)
+
+
+# issue #20: authors can edit their own entries, but not others'
+@login_required
+def edit_entry_view(request, pk):
+    """
+    Allows the author of an entry to edit it.
+    Any other authenticated user who tries to edit it gets a 403.
+    GET  → shows the edit form pre-filled with existing entry data.
+    POST → saves the changes and redirects to the entry detail page.
+    """
+    entry = get_object_or_404(Entry, pk=pk)
+
+    # ownership check: only the entry's author can edit it
+    if entry.author.user != request.user:
+        return HttpResponseForbidden("You cannot edit someone else's entry.")
+
+    if request.method == "POST":
+        form = EntryForm(request.POST, request.FILES, instance=entry)
+        if form.is_valid():
+            form.save()
+            return redirect("entry_detail", pk=entry.uuid)
+    else:
+        form = EntryForm(instance=entry)
+
+    return render(request, "edit_entry.html", {"form": form, "entry": entry})

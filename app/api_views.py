@@ -18,9 +18,33 @@ from django.db.models import Q
 from django.conf import settings
 from django.shortcuts import get_object_or_404
 import requests
-from .models import Author, Entry, Comment, Follow
+from .models import Author, Entry, Comment, Follow, Node
 from urllib.parse import unquote
 
+def authenticate_remote_node(request):
+    auth_header = request.headers.get("Authorization")
+    if not auth_header or not auth_header.startswith("Basic "):
+        return None
+
+    encoded = auth_header.split(" ", 1)[1].strip()
+    try:
+        decoded = base64.b64decode(encoded).decode("utf-8")
+    except Exception:
+        return None
+
+    # decoded is username:password
+    if ":" not in decoded:
+        return None
+    username, password = decoded.split(":", 1)
+
+    try:
+        node = Node.objects.get(username=username)
+    except Node.DoesNotExist:
+        return None
+
+    if node.check_password(password):
+        return node
+    return None
 
 
 def get_base_url(request):
@@ -515,6 +539,55 @@ def stream_api(request):
         "type": "stream",
         "items": entries_data
     }, safe=False)
+
+
+@csrf_exempt
+@require_http_methods(["GET", "PUT", "DELETE"])
+def entry_single_api(request, author_serial, entry_serial):
+    """
+    GET    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - retrieve a single entry
+    PUT    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - update an entry (author only)
+    DELETE /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - soft-delete an entry (author only)
+
+    issue #20: PUT and DELETE require the requester to be authenticated as the entry's author.
+    Other authors cannot modify or delete entries they don't own.
+    """
+    try:
+        author = Author.objects.get(id=author_serial)
+        entry = Entry.objects.get(uuid=entry_serial, author=author)
+    except (Author.DoesNotExist, Entry.DoesNotExist):
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    # deleted entries are invisible via the API
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    if request.method == "GET":
+        return JsonResponse(serialize_entry(entry, request))
+
+    # PUT and DELETE require the requester to be the entry's author
+    if not request.user.is_authenticated or request.user != author.user:
+        return JsonResponse({"error": "Forbidden: you can only modify your own entries"}, status=403)
+
+    if request.method == "PUT":
+        try:
+            data = json.loads(request.body)
+        except (json.JSONDecodeError, ValueError):
+            return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+        # update allowed fields; ignore read-only fields like id, author, published
+        entry.title = data.get("title", entry.title)
+        entry.description = data.get("description", entry.description)
+        entry.content = data.get("content", entry.content)
+        entry.content_type = data.get("contentType", entry.content_type)
+        entry.visibility = data.get("visibility", entry.visibility)
+        entry.save()
+        return JsonResponse(serialize_entry(entry, request))
+
+    if request.method == "DELETE":
+        entry.visibility = "DELETED"
+        entry.save()
+        return JsonResponse({"message": "Entry deleted"}, status=200)
 
 
 @require_http_methods(["GET"])
