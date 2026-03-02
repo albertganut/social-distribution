@@ -13,6 +13,7 @@ class EntriesAPITest(TestCase):
         self.user = User.objects.create_user(username = "testuser", password = "password")
         self.author = self.user.author
         self.author.display_name = "Test User"
+        self.author.fqid = f"http://testserver/api/authors/{self.author.id}"
         self.author.save()
 
         self.other_user = User.objects.create_user(username = "otheruser", password = "password")
@@ -47,7 +48,7 @@ class EntriesAPITest(TestCase):
 
         data = response.json()
         titles = []
-        for e in data["items"]:
+        for e in data["src"]:
             titles.append(e["title"])
 
         self.assertIn("Public Post", titles)
@@ -62,7 +63,7 @@ class EntriesAPITest(TestCase):
         response = self.client.get(url)
         data = response.json()
 
-        entry = data["items"][0]
+        entry = data["src"][0]
         self.assertIn("type", entry)
         self.assertIn("title", entry)
         self.assertIn("content", entry)
@@ -79,7 +80,7 @@ class EntriesAPITest(TestCase):
         data = response.json()
 
         dates = []
-        for e in data["items"]:
+        for e in data["src"]:
             dates.append(e["published"])
 
         self.assertEqual(dates, sorted(dates, reverse = True))
@@ -109,7 +110,7 @@ class EntriesAPITest(TestCase):
         data = response.json()
 
         titles = []
-        for e in data["items"]:
+        for e in data["src"]:
             titles.append(e["title"])
 
         self.assertNotIn("Other Author Post", titles)
