@@ -647,7 +647,6 @@ def author_detail(request, author_identifier):
         return JsonResponse(serialize_author(author, request))
 
 @require_http_methods(["GET"])
-@login_required
 def author_following(request, author_serial):
     # warning: no pagination
 
@@ -675,7 +674,6 @@ def author_following(request, author_serial):
     return JsonResponse({"type": "following", "authors": following_list})
 
 @require_http_methods(["DELETE", "GET", "PUT"])
-@login_required
 def author_following_user(request, author_serial, foreign_author_fqid):
     """
         
