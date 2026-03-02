@@ -12,7 +12,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from django.contrib.auth.decorators import login_required
 from django.utils import timezone
-from django.core.paginator import Paginator
+from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.conf import settings
@@ -814,7 +814,6 @@ def entry_detail(request, author_serial, entry_serial):
     issue #20: PUT and DELETE require the requester to be authenticated as the entry's author.
     Other authors cannot modify or delete entries they don't own.
     """
-
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
     is_local_author = request.user.is_authenticated and request.user == author.user
@@ -907,27 +906,39 @@ def author_entries(request, author_serial):
 
         if is_local_author:
             pass
-        elif are_friends(author.fqid, request.user.author.fqid):
+        elif is_local_user and are_friends(author.fqid, request.user.author.fqid):
             pass
         elif is_following(request.user.author.fqid, author.fqid):
             entries = entries.filter(visibility__in=["PUBLIC", "UNLISTED"])
         else:
             entries = entries.filter(visibility="PUBLIC")
 
-        page_number = int(request.GET.get("page", 1))
-        page_size = int(request.GET.get("size", 10))
-        total_count = entries.count()
-        start = (page_number - 1) * page_size
-        end = start + page_size
-        entries_page = entries.order_by("-published")[start:end]
+        page_number = request.GET.get("page", 1)
+        page_size = request.GET.get("size", 5)
+
+        try:
+            page_size = int(page_size)
+        except (TypeError, ValueError):
+            page_size = 10
+
+        paginator = Paginator(entries, page_size)
+
+        try:
+            page_obj = paginator.page(page_number)
+        except PageNotAnInteger:
+            page_obj = paginator.page(1)
+        except EmptyPage:
+            page_obj = paginator.page(paginator.num_pages)
 
         data = {
             "type": "entries",
-            "page_number": page_number,
+            "page_number": page_obj.number,
             "size": page_size,
-            "count": total_count,
-            "src": [serialize_entry(e, request) for e in entries_page],
+            "count": paginator.count,
+            "num_pages": paginator.num_pages,
+            "src": [serialize_entry(e, request) for e in page_obj.object_list],
         }
+
         return JsonResponse(data, status=200)
     
     elif request.method == "POST":
