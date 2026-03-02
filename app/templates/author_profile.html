@@ -95,7 +95,8 @@
 
 {% for entry in entries %}
     {% if request.user == entry.author.user %}
-    <!-- only show delete button on your own posts -->
+    <!-- issue #20 + original: only show Edit and Delete buttons on your own posts -->
+    <a href="{% url 'edit_entry' entry.uuid %}" class="btn">Edit</a>
     <form method="post" action="{% url 'delete_entry' entry.uuid %}" style="display:inline;">
         {% csrf_token %}
         <button type="submit" class="btn-danger">Delete Post</button>
