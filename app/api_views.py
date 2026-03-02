@@ -541,6 +541,55 @@ def stream_api(request):
     }, safe=False)
 
 
+@csrf_exempt
+@require_http_methods(["GET", "PUT", "DELETE"])
+def entry_single_api(request, author_serial, entry_serial):
+    """
+    GET    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - retrieve a single entry
+    PUT    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - update an entry (author only)
+    DELETE /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - soft-delete an entry (author only)
+
+    issue #20: PUT and DELETE require the requester to be authenticated as the entry's author.
+    Other authors cannot modify or delete entries they don't own.
+    """
+    try:
+        author = Author.objects.get(id=author_serial)
+        entry = Entry.objects.get(uuid=entry_serial, author=author)
+    except (Author.DoesNotExist, Entry.DoesNotExist):
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    # deleted entries are invisible via the API
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    if request.method == "GET":
+        return JsonResponse(serialize_entry(entry, request))
+
+    # PUT and DELETE require the requester to be the entry's author
+    if not request.user.is_authenticated or request.user != author.user:
+        return JsonResponse({"error": "Forbidden: you can only modify your own entries"}, status=403)
+
+    if request.method == "PUT":
+        try:
+            data = json.loads(request.body)
+        except (json.JSONDecodeError, ValueError):
+            return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+        # update allowed fields; ignore read-only fields like id, author, published
+        entry.title = data.get("title", entry.title)
+        entry.description = data.get("description", entry.description)
+        entry.content = data.get("content", entry.content)
+        entry.content_type = data.get("contentType", entry.content_type)
+        entry.visibility = data.get("visibility", entry.visibility)
+        entry.save()
+        return JsonResponse(serialize_entry(entry, request))
+
+    if request.method == "DELETE":
+        entry.visibility = "DELETED"
+        entry.save()
+        return JsonResponse({"message": "Entry deleted"}, status=200)
+
+
 @require_http_methods(["GET"])
 def author_entries_api(request, author_serial):
     """
