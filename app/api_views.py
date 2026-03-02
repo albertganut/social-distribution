@@ -541,88 +541,6 @@ def stream_api(request):
     }, safe=False)
 
 
-@csrf_exempt
-@require_http_methods(["GET", "PUT", "DELETE"])
-def entry_single_api(request, author_serial, entry_serial):
-    """
-    GET    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - retrieve a single entry
-    PUT    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - update an entry (author only)
-    DELETE /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - soft-delete an entry (author only)
-
-    issue #20: PUT and DELETE require the requester to be authenticated as the entry's author.
-    Other authors cannot modify or delete entries they don't own.
-    """
-    try:
-        author = Author.objects.get(id=author_serial)
-        entry = Entry.objects.get(uuid=entry_serial, author=author)
-    except (Author.DoesNotExist, Entry.DoesNotExist):
-        return JsonResponse({"error": "Entry not found"}, status=404)
-
-    # deleted entries are invisible via the API
-    if entry.visibility == "DELETED":
-        return JsonResponse({"error": "Entry not found"}, status=404)
-
-    if request.method == "GET":
-        return JsonResponse(serialize_entry(entry, request))
-
-    # PUT and DELETE require the requester to be the entry's author
-    if not request.user.is_authenticated or request.user != author.user:
-        return JsonResponse({"error": "Forbidden: you can only modify your own entries"}, status=403)
-
-    if request.method == "PUT":
-        try:
-            data = json.loads(request.body)
-        except (json.JSONDecodeError, ValueError):
-            return JsonResponse({"error": "Invalid JSON"}, status=400)
-
-        # update allowed fields; ignore read-only fields like id, author, published
-        entry.title = data.get("title", entry.title)
-        entry.description = data.get("description", entry.description)
-        entry.content = data.get("content", entry.content)
-        entry.content_type = data.get("contentType", entry.content_type)
-        entry.visibility = data.get("visibility", entry.visibility)
-        entry.save()
-        return JsonResponse(serialize_entry(entry, request))
-
-    if request.method == "DELETE":
-        entry.visibility = "DELETED"
-        entry.save()
-        return JsonResponse({"message": "Entry deleted"}, status=200)
-
-
-@require_http_methods(["GET"])
-def author_entries_api(request, author_serial):
-    """
-    GET /api/authors/{AUTHOR_SERIAL}/entries
-    Get entries for an author with visibility rules.
-    If authenticated as that author, return all except DELETED.
-    If not authenticated, only PUBLIC entries.
-    """
-    try:
-        author = Author.objects.get(id=author_serial)
-    except Author.DoesNotExist:
-        return JsonResponse({"error": "Author not found"}, status=404)
-    
-    authenticated_author = get_authenticated_author(request)
-    
-    # Check if viewing own entries
-    is_own_entries = authenticated_author and authenticated_author.id == author.id
-    
-    if is_own_entries:
-        # Return all entries except DELETED
-        entries = Entry.objects.filter(author=author).exclude(visibility="DELETED").order_by('-published')
-    else:
-        # Only PUBLIC entries
-        entries = Entry.objects.filter(author=author, visibility="PUBLIC").order_by('-published')
-    
-    # Serialize entries
-    entries_data = [serialize_entry(e, request) for e in entries]
-    
-    return JsonResponse({
-        "type": "entries",
-        "items": entries_data
-    }, safe=False)
-
 @require_http_methods(["GET"])
 def authors_list(request):
     """
@@ -632,6 +550,8 @@ def authors_list(request):
         - page: page number to return (default 1)
         - size: authors per page (default 5)
     """
+
+    # TODO Add authentication for local + remote, update tests
 
     authors = Author.objects.all().order_by('id') # get all the authors from the DB
 
@@ -660,6 +580,7 @@ def author_detail(request, author_identifier):
     PUT /api/authors/{AUTHOR_SERIAL} - Update author (must be authenticated as that author), returns the updated author
     GET /api/authors/{AUTHOR_FQID} - for remote access to json obj of author
     """
+    # TODO Add authentication on GET for local + remote then update tests
 
     # Path converters may pass UUID objsct for local authors, or a string/FQID.
     # Only URL-decode if string/FQID. UUIDs just need to be cast to str.
@@ -786,6 +707,8 @@ def are_friends(fqid_a, fqid_b):
     b_follows_a = Follow.objects.filter(follower_fqid=fqid_b, followee_fqid=fqid_a).exists()
     return a_follows_b and b_follows_a
 
+def is_following(fqid_a, fqid_b):
+    return Follow.objects.filter(follower_fqid=fqid_a, followee_fqid=fqid_b).exists()
 
 @require_http_methods(["GET"])
 def author_followers(request, author_serial):
@@ -875,4 +798,158 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
 
 @require_http_methods(["GET"])
 def author_follow_requests(request, author_serial):
+    """
+    just return the filtered FollowRequest(s)
+    """
     pass
+
+@csrf_exempt
+@require_http_methods(["GET", "PUT", "DELETE"])
+def entry_detail(request, author_serial, entry_serial):
+    """
+    GET    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - retrieve a single entry
+    PUT    /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - update an entry (author only)
+    DELETE /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL} - soft-delete an entry (author only)
+
+    issue #20: PUT and DELETE require the requester to be authenticated as the entry's author.
+    Other authors cannot modify or delete entries they don't own.
+    """
+
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
+    is_local_author = request.user.is_authenticated and request.user == author.user
+    is_local_user = request.user.is_authenticated
+    is_remote_node = authenticate_remote_node(request)
+
+    if (is_remote_node and request.method != "GET"):
+        return JsonResponse({"error": "Method not allowed"}, status=405)
+
+    if (not is_local_user and not is_remote_node):
+        return JsonResponse({"error": "Forbidden"}, status=403)
+
+    # deleted entries are invisible via the API
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    if request.method == "GET":
+        if is_remote_node:
+            if entry.visibility == "FRIENDS":
+                #never allow a remote node to access a friends only post - we push these out, they dont need to pull, cuz we cant authenticate whether users are friends
+                return JsonResponse({"error": "Forbidden"}, status=403)
+            else:
+                # unlisted or public
+                return JsonResponse(serialize_entry(entry, request))
+            
+        if is_local_author:
+            # can always see our own posts
+            return JsonResponse(serialize_entry(entry, request))
+        
+        if is_local_user:
+            if entry.visibility == "FRIENDS":
+                if are_friends(request.user.author.fqid, author.fqid):
+                    return JsonResponse(serialize_entry(entry, request))
+                else:
+                    return JsonResponse({"error": "Forbidden"}, status=403)
+
+            else:
+                return JsonResponse(serialize_entry(entry, request))
+
+        return JsonResponse({"error": "Forbidden"}, status=403)
+
+    if not is_local_author:
+        return JsonResponse({"error": "Forbidden: you can only modify your own entries"}, status=403)
+
+    if request.method == "PUT":
+        try:
+            data = json.loads(request.body)
+        except (json.JSONDecodeError, ValueError):
+            return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+        # update allowed fields; ignore read-only fields like id, author, published
+        entry.title = data.get("title", entry.title)
+        entry.description = data.get("description", entry.description)
+        entry.content = data.get("content", entry.content)
+        entry.content_type = data.get("contentType", entry.content_type)
+        entry.visibility = data.get("visibility", entry.visibility)
+        entry.save()
+        return JsonResponse(serialize_entry(entry, request))
+
+    if request.method == "DELETE":
+        entry.visibility = "DELETED"
+        entry.save()
+        return JsonResponse({"message": "Entry deleted"}, status=200)
+    
+
+@require_http_methods(["GET"])
+def entry_by_fqid(request, entry_fqid):
+    entry = get_object_or_404(Entry, entry_fqid)
+
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+    # TODO finish
+
+@require_http_methods(["GET", "POST"])
+def author_entries(request, author_serial):
+    """
+    GET /api/authors/{AUTHOR_SERIAL}/entries
+    Get entries for an author with visibility rules.
+    If authenticated as that author, return all except DELETED.
+    If not authenticated, only PUBLIC entries.
+    """
+    author = get_object_or_404(Author, id=author_serial)
+
+    is_local_author = request.user.is_authenticated and request.user == author.user
+    is_local_user = request.user.is_authenticated
+    is_remote_node = authenticate_remote_node(request)
+
+    if request.method == "GET":
+        entries = Entry.objects.filter(author=author).exclude(visibility="DELETED").order_by("-published")
+
+        if is_local_author:
+            pass
+        elif are_friends(author.fqid, request.user.author.fqid):
+            pass
+        elif is_following(request.user.author.fqid, author.fqid):
+            entries = entries.filter(visibility__in=["PUBLIC", "UNLISTED"])
+        else:
+            entries = entries.filter(visibility="PUBLIC")
+
+        page_number = int(request.GET.get("page", 1))
+        page_size = int(request.GET.get("size", 10))
+        total_count = entries.count()
+        start = (page_number - 1) * page_size
+        end = start + page_size
+        entries_page = entries.order_by("-published")[start:end]
+
+        data = {
+            "type": "entries",
+            "page_number": page_number,
+            "size": page_size,
+            "count": total_count,
+            "src": [serialize_entry(e, request) for e in entries_page],
+        }
+        return JsonResponse(data, status=200)
+    
+    elif request.method == "POST":
+        if not is_local_author:
+            return JsonResponse({"error": "Forbidden: only the author can create entries"}, status=403)
+        
+        try:
+            data = json.loads(request.body)
+        except (json.JSONDecodeError, ValueError):
+            return JsonResponse({"error": "Invalid JSON"}, status=400)
+        
+        # TODO make sure all fields are in the object below, and 
+        # "Be aware that Entries can be images that need base64 decoding.
+        # entries can also hyperlink to images that are public"
+
+        entry = Entry.objects.create(
+            uuid=str(uuid.uuid4()),
+            author=author,
+            title=data.get("title", ""),
+            description=data.get("description", ""),
+            content=data.get("content", ""),
+            content_type=data.get("contentType", "text/plain"),
+            visibility=data.get("visibility", "PUBLIC"),
+        )
+        return JsonResponse(serialize_entry(entry, request), status=201)

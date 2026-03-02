@@ -30,9 +30,6 @@ urlpatterns = [
     # issue #20: authors can edit their own entries
     path('entry/<uuid:pk>/edit/', views.edit_entry_view, name='edit_entry'),
 
-    # GET/PUT/DELETE a single entry by serial (spec: authors cannot modify others' entries)
-    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/', api_views.entry_single_api, name='entry_single_api'),
-
     # API endpoints for comments and inbox
     # POST /api/authors/{AUTHOR_SERIAL}/commented
     path('api/authors/<uuid:author_serial>/commented', api_views.create_comment, name='create_comment'),
@@ -49,8 +46,6 @@ urlpatterns = [
     # GET /api/stream
     path('api/stream', api_views.stream_api, name='stream_api'),
     
-    # GET /api/authors/{AUTHOR_SERIAL}/entries
-    path('api/authors/<uuid:author_serial>/entries', api_views.author_entries_api, name='author_entries_api'),
 
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
@@ -95,6 +90,14 @@ urlpatterns = [
     # Uses api/authors/<uuid:author_serial>/inbox
 
     ### ENTRIES API
+    # GET/PUT/DELETE a single entry by serial (spec: authors cannot modify others' entries) (local - GET DELETE PUT, remote - GET)
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/', api_views.entry_detail, name='entry_detail'),
+
+    # GET the public entry whose URL is entry_fqid (friends only must be authenticated) (local)
+    path("api/entries/<path:entry_fqid>", api_views.entry_by_fqid, name = "entry_by_fqid"),
+
+    # GET/POST creation url if post, get recent entries from author if get (local - GET POST, remote - GET)
+    path('api/authors/<uuid:author_serial>/entries', api_views.author_entries, name='author_entries'),
 
     ### IMAGE ENTRIES
 
