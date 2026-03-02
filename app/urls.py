@@ -97,7 +97,7 @@ urlpatterns = [
     path("api/entries/<path:entry_fqid>", api_views.entry_by_fqid, name = "entry_by_fqid"),
 
     # GET/POST creation url if post, get recent entries from author if get (local - GET POST, remote - GET)
-    path('api/authors/<uuid:author_serial>/entries', api_views.author_entries, name='author_entries'),
+    path('api/authors/<uuid:author_serial>/entries/', api_views.author_entries, name='author_entries'),
 
     ### IMAGE ENTRIES
 
