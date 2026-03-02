@@ -4,6 +4,7 @@ Implements comment endpoints, inbox, and stream/entries with visibility rules.
 """
 import json
 import base64
+import uuid
 from datetime import datetime
 from urllib.parse import urlparse
 from django.http import JsonResponse, HttpResponse, HttpResponseNotFound, HttpResponseForbidden, HttpResponseBadRequest
@@ -611,7 +612,12 @@ def author_detail(request, author_identifier):
     GET /api/authors/{AUTHOR_FQID} - for remote access to json obj of author
     """
 
-    author_identifier = unquote(author_identifier)
+    # Path converters may pass UUID objsct for local authors, or a string/FQID.
+    # Only URL-decode if string/FQID. UUIDs just need to be cast to str.
+    if isinstance(author_identifier, uuid.UUID):
+        author_identifier = str(author_identifier)
+    else:
+        author_identifier = unquote(str(author_identifier))
 
     author = None
 
