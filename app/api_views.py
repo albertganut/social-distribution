@@ -980,7 +980,7 @@ def entry_detail(request, author_serial, entry_serial):
     if (is_remote_node and request.method != "GET"):
         return JsonResponse({"error": "Method not allowed"}, status=405)
 
-    if (not is_local_user and not is_remote_node and not (request.method == "GET" and entry.visibility == "PUBLIC")):
+    if (not is_local_user and not is_remote_node):
         return JsonResponse({"error": "Forbidden"}, status=403)
 
     # deleted entries are invisible via the API
@@ -1009,10 +1009,6 @@ def entry_detail(request, author_serial, entry_serial):
 
             else:
                 return JsonResponse(serialize_entry(entry, request))
-
-        # unauthenticated users can view public entries
-        if entry.visibility == "PUBLIC":
-            return JsonResponse(serialize_entry(entry, request))
 
         return JsonResponse({"error": "Forbidden"}, status=403)
 
