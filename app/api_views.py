@@ -719,7 +719,10 @@ def author_following(request, author_serial):
     if (request.user != author.user):
         return JsonResponse({"error": "Forbidden"}, status = 403)
         
-    followings = Follow.objects.filter(follower_fqid=author.fqid)
+    follower_fqid = get_author_fqid(author, request)
+    followings = Follow.objects.filter(
+        Q(follower_id=author.id) | Q(follower_fqid=follower_fqid)
+    ).distinct()
     following_list = []
 
     for f in followings:
@@ -778,8 +781,11 @@ def author_following_user(request, author_serial, foreign_author_fqid):
         follow, created = Follow.objects.get_or_create(
             follower_fqid=follower_fqid,
             followee_fqid=foreign_author_fqid,
-            follower_id=author.id,
+            defaults={"follower_id": author.id},
         )
+        if not follow.follower_id:
+            follow.follower_id = author.id
+            follow.save(update_fields=["follower_id"])
         if created:
             # TODO post to their inbox if different node
             pass
@@ -974,7 +980,7 @@ def entry_detail(request, author_serial, entry_serial):
     if (is_remote_node and request.method != "GET"):
         return JsonResponse({"error": "Method not allowed"}, status=405)
 
-    if (not is_local_user and not is_remote_node):
+    if (not is_local_user and not is_remote_node and not (request.method == "GET" and entry.visibility == "PUBLIC")):
         return JsonResponse({"error": "Forbidden"}, status=403)
 
     # deleted entries are invisible via the API
@@ -1003,6 +1009,10 @@ def entry_detail(request, author_serial, entry_serial):
 
             else:
                 return JsonResponse(serialize_entry(entry, request))
+
+        # unauthenticated users can view public entries
+        if entry.visibility == "PUBLIC":
+            return JsonResponse(serialize_entry(entry, request))
 
         return JsonResponse({"error": "Forbidden"}, status=403)
 
@@ -1088,7 +1098,7 @@ def author_entries(request, author_serial):
             pass
         elif is_local_user and are_friends(author.fqid, request.user.author.fqid):
             pass
-        elif is_following(request.user.author.fqid, author.fqid):
+        elif request.user.is_authenticated and is_following(request.user.author.fqid, author.fqid):
             entries = entries.filter(visibility__in=["PUBLIC", "UNLISTED"])
         else:
             entries = entries.filter(visibility="PUBLIC")
