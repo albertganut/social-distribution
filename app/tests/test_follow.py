@@ -12,9 +12,13 @@ class FollowAPITest(TestCase):
 
         self.user1 = User.objects.create_user(username = "user1", password = "password")
         self.author1 = self.user1.author
+        self.author1.fqid = f"http://testserver/api/authors/{self.author1.id}"
+        self.author1.save()
 
         self.user2 = User.objects.create_user(username = "user2", password = "password")
         self.author2 = self.user2.author
+        self.author2.fqid = f"http://testserver/api/authors/{self.author2.id}"
+        self.author2.save()
 
     def test_follow_request_created(self):
         """
@@ -146,13 +150,15 @@ class FollowAPITest(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["type"], "following")
-        followed_ids = [author["id"] for author in data["authors"]]
+        followed_ids = [author["id"] for author in data["following"]]
         self.assertIn(foreign_fqid, followed_ids)
 
     def test_followers_user_put_get_and_delete_auth(self):
         """
         test to verify PUT/GET/DELETE behavior and auth on /followers/<fqid> endpoint.
         """
+        self.client.login(username="user1", password="password")
+        
         local_follower_fqid = "http://testserver/api/authors/local-follower"
         self.author2.fqid = local_follower_fqid
         self.author2.save()
@@ -170,8 +176,9 @@ class FollowAPITest(TestCase):
         self.assertEqual(get_after.status_code, 200)
         self.assertEqual(get_after.json()["id"], local_follower_fqid)
 
+        self.client.logout()
         delete_unauth = self.client.delete(url)
-        self.assertEqual(delete_unauth.status_code, 401)
+        self.assertEqual(delete_unauth.status_code, 403)
 
         self.client.login(username="user1", password="password")
         delete_auth = self.client.delete(url)
@@ -181,6 +188,8 @@ class FollowAPITest(TestCase):
         """
         test to verify GET /followers returns follower authors after adding one.
         """
+        self.client.login(username="user1", password="password")
+        
         foreign_fqid = "http://remote.example/api/authors/follower-1"
         encoded = quote(foreign_fqid, safe="")
         user_url = f"/api/authors/{self.author1.id}/followers/{encoded}"
@@ -192,5 +201,5 @@ class FollowAPITest(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["type"], "followers")
-        follower_ids = [author["id"] for author in data["authors"]]
+        follower_ids = [author["id"] for author in data["followers"]]
         self.assertIn(foreign_fqid, follower_ids)
