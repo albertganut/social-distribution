@@ -45,7 +45,7 @@ def authenticate_remote_node(request):
     except Node.DoesNotExist:
         return None
 
-    if node.check_password(password):
+    if node.verify_password(password):
         return node
     return None
 
@@ -67,6 +67,12 @@ def get_entry_fqid(entry, request):
     """Get FQID for an entry"""
     if entry.fqid:
         return entry.fqid
+    # Fallback for entries without fqid (backward compatibility)
+    # Use the same format as Entry.save() generates
+    if entry.author and entry.author.host:
+        base = entry.author.host.rstrip("/") + "/"
+        return f"{base}authors/{entry.author.id}/posts/{entry.uuid}"
+    # Last resort fallback
     base_url = get_base_url(request)
     return f"{base_url}/api/authors/{entry.author.id}/entries/{entry.uuid}"
 
@@ -98,17 +104,31 @@ def serialize_author(author, request):
 
 def serialize_entry(entry, request):
     """Serialize entry to API format"""
-    return {
+    data = {
         "type": "entry",
         "id": get_entry_fqid(entry, request),
         "title": entry.title,
         "description": entry.description,
         "contentType": entry.content_type,
-        "content": entry.content,
         "author": serialize_author(entry.author, request),
         "published": entry.published.isoformat(),
         "visibility": entry.visibility
     }
+    
+    # Convert image to base64 only when returning API data
+    if entry.image_upload and entry.content_type in [Entry.IMAGE_PNG, Entry.IMAGE_JPEG]:
+        try:
+            with entry.image_upload.open("rb") as f:
+                encoded = base64.b64encode(f.read()).decode("utf-8")
+                data["content"] = encoded
+        except Exception as e:
+            # Fallback to stored content if image file read fails
+            data["content"] = entry.content or ""
+    else:
+        # For text entries, use the content field directly
+        data["content"] = entry.content
+    
+    return data
 
 
 def serialize_comment(comment, request):
@@ -394,7 +414,19 @@ def inbox(request, author_serial):
     """
     POST /api/authors/{AUTHOR_SERIAL}/inbox
     Receive items in author's inbox (comments, entries, etc.)
+    For remote node-to-node communication, requires Basic Auth.
     """
+    # Check for remote node authentication (for node-to-node communication)
+    is_remote_node = authenticate_remote_node(request)
+    
+    # If request is from a remote node (has Basic Auth), verify it
+    # Local requests can also use session auth, so we allow both
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Basic "):
+        # Remote node request - must authenticate
+        if not is_remote_node:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+    
     try:
         data = json.loads(request.body)
         item_type = data.get("type")

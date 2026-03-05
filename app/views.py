@@ -37,12 +37,12 @@ def user_is_author_owner(request_user, author):
 #story #28: view stream story #21: Stream shows all posts except deleted 
 def stream_view(request):
     #filtering out deleted (#62) 
-    entries = Entry.objects.exclude(visibility='DELETED').order_by('-published')
+    entries = Entry.objects.select_related('author', 'author__user').exclude(visibility='DELETED').order_by('-published')
     return render(request, 'stream.html', {'entries': entries})
 
 #story 35: authors can view PUBLIC entries
 def public_stream_view(request):
-    entries = Entry.objects.filter(visibility='PUBLIC').order_by('-published')
+    entries = Entry.objects.select_related('author', 'author__user').filter(visibility='PUBLIC').order_by('-published')
     return render(request, 'public_stream_view.html', {'entries': entries})
 
 #story #29: link to entry
@@ -54,27 +54,6 @@ def entry_detail(request, pk):
          return HttpResponseForbidden("entry deleted")
          
     return render(request, 'entry_detail.html', {'entry': entry})
-
-#story #49: images can be hosted on node
-#this decodes the base64 string back to an image for the browser
-def entry_image(request, pk):
-    entry = get_object_or_404(Entry, pk=pk)
-    
-    if entry.visibility == 'DELETED':
-        return HttpResponseForbidden()
-        
-    #check if it is actually an image
-    if entry.content_type in [Entry.IMAGE_PNG, Entry.IMAGE_JPEG]:
-        try:
-            #decode base64 string to bytes
-            image_data = base64.b64decode(entry.content)
-            #determine mime type
-            mime = 'image/png' if entry.content_type == Entry.IMAGE_PNG else 'image/jpeg'
-            return HttpResponse(image_data, content_type=mime)
-        except:
-            pass
-            
-    return HttpResponse("not an image", status=404)
 
 def assign_author_urls(author, request):
     """
@@ -97,7 +76,7 @@ def author_profile(request, author_serial):
     """
 
     author = get_object_or_404(Author, id=author_serial)
-    entries = Entry.objects.filter(author=author, visibility="PUBLIC").order_by("-published")
+    entries = Entry.objects.select_related('author', 'author__user').filter(author=author, visibility="PUBLIC").order_by("-published")
 
     if not author.fqid or not author.host or not author.web:
         assign_author_urls(author, request)
@@ -170,7 +149,7 @@ def edit_profile_view(request, pk):
     else:
         form = AuthorProfileForm(instance=author)
 
-    entries = Entry.objects.filter(author=author, visibility='PUBLIC')
+    entries = Entry.objects.select_related('author', 'author__user').filter(author=author, visibility='PUBLIC').order_by('-published')
 
     return render(request, "edit_profile_view.html", {"form": form, "author": author, "entries": entries})
 
@@ -300,7 +279,7 @@ def edit_entry_view(request, pk):
     GET  → shows the edit form pre-filled with existing entry data.
     POST → saves the changes and redirects to the entry detail page.
     """
-    entry = get_object_or_404(Entry, pk=pk)
+    entry = get_object_or_404(Entry.objects.select_related('author', 'author__user'), pk=pk)
 
     # ownership check: only the entry's author can edit it
     if entry.author.user != request.user:
@@ -309,9 +288,15 @@ def edit_entry_view(request, pk):
     if request.method == "POST":
         form = EntryForm(request.POST, request.FILES, instance=entry)
         if form.is_valid():
-            form.save()
+            entry = form.save(commit=False)
+            # Image handling is now done in Entry.save() method
+            # Just save the entry - Django will handle the file upload
+            entry.save()
             return redirect("entry_detail", pk=entry.uuid)
     else:
         form = EntryForm(instance=entry)
 
-    return render(request, "edit_entry.html", {"form": form, "entry": entry})
+    return render(request, "edit_entry.html", {
+        "form": form, 
+        "entry": entry,
+    })

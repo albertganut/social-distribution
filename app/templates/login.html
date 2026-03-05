@@ -4,35 +4,107 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login</title>
+    <title>Sign in to your account - Social Distribution</title>
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
 </head>
-<body>
-    <nav class="main-nav">
-        <a href="{% url 'stream' %}" class="nav-brand">Social Distribution</a>
-        <div class="nav-links">
-            <a href="{% url 'stream' %}">Stream</a>
-            <a href="{% url 'public_stream_view' %}">Public</a>
-            <a href="{% url 'create_entry' %}">Create Post</a>
-            {% if user.is_authenticated %}
-            <form action="{% url 'logout' %}" method="post" class="nav-logout">
+<body class="auth-page">
+    <div class="auth-container">
+        <div class="auth-card">
+            <div class="auth-header">
+                <div class="auth-logo">
+                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="32" height="32" rx="8" fill="url(#gradient)"/>
+                        <defs>
+                            <linearGradient id="gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                                <stop stop-color="#4f46e5"/>
+                                <stop offset="1" stop-color="#6366f1"/>
+                            </linearGradient>
+                        </defs>
+                        <path d="M16 10L20 14L16 18M12 14H20" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <h1 class="auth-title">Social Distribution</h1>
+                </div>
+                <p class="auth-subtitle">Sign in to your account to continue</p>
+            </div>
+
+            <form method="post" class="auth-form">
                 {% csrf_token %}
-                <button type="submit" class="nav-link-btn">Log out</button>
+                
+                {% if form.non_field_errors %}
+                    <div class="alert alert-error">
+                        <svg class="alert-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <div>
+                            {% for error in form.non_field_errors %}
+                                <p>{{ error }}</p>
+                            {% endfor %}
+                        </div>
+                    </div>
+                {% endif %}
+
+                {% for field in form %}
+                <div class="form-group">
+                    <label class="form-label" for="{{ field.id_for_label }}">
+                        {{ field.label }}
+                        {% if field.field.required %}<span class="required">*</span>{% endif %}
+                    </label>
+                    <div class="input-wrapper">
+                        {% if field.name == 'username' %}
+                            <svg class="input-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
+                            </svg>
+                        {% elif field.name == 'password' %}
+                            <svg class="input-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+                            </svg>
+                        {% endif %}
+                        {{ field }}
+                    </div>
+                    {% if field.errors %}
+                        <ul class="errorlist">
+                            {% for error in field.errors %}<li>{{ error }}</li>{% endfor %}
+                        </ul>
+                    {% endif %}
+                    {% if field.help_text %}
+                        <p class="form-help">{{ field.help_text }}</p>
+                    {% endif %}
+                </div>
+                {% endfor %}
+
+                <div class="form-options">
+                    <label class="checkbox-label">
+                        <input type="checkbox" name="remember" class="checkbox-input">
+                        <span>Remember me</span>
+                    </label>
+                    <a href="#" class="link-primary">Forgot password?</a>
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-block btn-lg">
+                    <span>Sign in</span>
+                    <svg class="btn-icon-right" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path>
+                    </svg>
+                </button>
+
+                <div class="auth-divider">
+                    <span>or</span>
+                </div>
+
+                <div class="auth-footer">
+                    <p class="auth-footer-text">
+                        Don't have an account?
+                        <a href="{% url 'signup' %}" class="link-primary">Create account</a>
+                    </p>
+                </div>
             </form>
-            {% else %}
-            <a href="{% url 'login' %}">Login</a>
-            <a href="{% url 'signup' %}">Sign up</a>
-            {% endif %}
         </div>
-    </nav>
-    <div class="main-content">
-    <h1>Login</h1>
-    <form method="post">
-        {% csrf_token %}
-        {{ form.as_p }}
-        <button type="submit">Login</button>
-    </form>
-    <p><a href="{% url 'signup' %}">Create an account</a></p>
+
+        <div class="auth-background">
+            <div class="auth-background-pattern"></div>
+        </div>
     </div>
+
+    <script src="{% static 'js/theme.js' %}"></script>
 </body>
 </html>

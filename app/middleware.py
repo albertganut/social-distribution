@@ -10,7 +10,10 @@ EXEMPT_URLS = ['/login/',
             '/logout/', 
             '/admin/',
             '/signup/',
-            '/api/']  # add any other URLs that should be accessible without authentication']
+            '/api/',
+            '/media/',
+            '/static/',
+            '/public/']  # URLs accessible without authentication
 
 class LoginRequiredMiddleware:
     '''
@@ -24,6 +27,10 @@ class LoginRequiredMiddleware:
 
         # allow access to exempt URLs without authentication
         if any(path.startswith(url) for url in EXEMPT_URLS):
+            return self.get_response(request)
+
+        # Allow access to image files (legacy route - will be removed)
+        if path.startswith("/entry/") and path.endswith("/image/"):
             return self.get_response(request)
 
         # if the user is not authenticated, redirect to login page
