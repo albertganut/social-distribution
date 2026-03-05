@@ -70,22 +70,10 @@ class Entry(models.Model):
     is_deleted = models.BooleanField(default=False)  # Deprecated: use visibility='DELETED' instead
 
     def save(self, *args, **kwargs):
-        #story #15: auto-converting uploaded image to base64 string
-        if self.image_upload and not self.content:
-            try:
-                self.image_upload.open()
-                image_data = self.image_upload.read()
-                
-                encoded_string = base64.b64encode(image_data).decode('utf-8')
-                self.content = encoded_string
-                
-                #setting correct content type based on extension
-                if self.image_upload.name.lower().endswith('.png'):
-                    self.content_type = self.IMAGE_PNG
-                elif self.image_upload.name.lower().endswith(('.jpg', '.jpeg')):
-                    self.content_type = self.IMAGE_JPEG
-            except Exception as e:
-                print(f"error encoding image: {e}")
+        # Auto-generate fqid if not set and author has host (needed for federation)
+        if not self.fqid and self.author and self.author.host:
+            base = self.author.host.rstrip("/") + "/"
+            self.fqid = f"{base}authors/{self.author.id}/posts/{self.uuid}"
         
         super().save(*args, **kwargs)
 
@@ -130,7 +118,17 @@ class Comment(models.Model):
     published = models.DateTimeField(default=timezone.now, db_index=True)
     
     class Meta:
-        ordering = ['-published'] 
+        ordering = ['-published']
+    
+    def save(self, *args, **kwargs):
+        # Auto-generate FQID if not set and we have entry_local
+        if not self.id and self.entry_local and self.entry_local.author and self.entry_local.author.host:
+            base = self.entry_local.author.host.rstrip("/") + "/"
+            # Generate UUID for comment
+            import uuid as uuid_lib
+            comment_uuid = uuid_lib.uuid4()
+            self.id = f"{base}authors/{self.entry_local.author.id}/posts/{self.entry_local.uuid}/comments/{comment_uuid}"
+        super().save(*args, **kwargs)
     
     def __str__(self):
         return f"Comment on {self.entry_fqid} by {self.author_fqid or self.author_id}"
@@ -150,7 +148,8 @@ class Follow(models.Model):
     created_at = models.DateTimeField(default = timezone.now)
 
     class Meta:
-        # prevents an author from following the same author more than once
+        # prevents an author from following the same author m
+        # more than once
         unique_together = ("follower_fqid", "followee_fqid")
 
     def __str__(self):

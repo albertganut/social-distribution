@@ -17,9 +17,6 @@ urlpatterns = [
     
     #story #29: view single post
     path('entry/<uuid:pk>/', views.entry_detail, name='entry_detail'),
-    
-    #story #49:image hosting endpoint
-    path('entry/<uuid:pk>/image/', views.entry_image, name='entry_image'),
 
     #story #7: author can edit their profile
     path('authors/<uuid:pk>/edit_profile/', views.edit_profile_view, name='edit_profile_view'),
