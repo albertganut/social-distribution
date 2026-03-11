@@ -6,9 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sign in to your account - Social Distribution</title>
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
 </head>
 <body class="auth-page">
     <div class="auth-container">
+        <button class="auth-theme-toggle theme-toggle" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
+            <span class="theme-toggle-icon"></span>
+        </button>
         <div class="auth-card">
             <div class="auth-header">
                 <div class="auth-logo">

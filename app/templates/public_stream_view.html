@@ -11,6 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
 </head>
 <body>
     <div class="dashboard-container">
@@ -120,10 +121,12 @@
                     <p class="topbar-subtitle">Discover public posts from the community</p>
                 </div>
                 <div class="topbar-right">
-                    <button class="topbar-action-btn theme-toggle" onclick="toggleTheme()" title="Toggle theme">
-                        <svg class="topbar-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path>
-                        </svg>
+                    <button class="topbar-action-btn theme-toggle" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
+                        <span class="theme-toggle-icon">
+                            <svg class="topbar-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path>
+                            </svg>
+                        </span>
                     </button>
                     {% if user.is_authenticated %}
                     <button class="topbar-action-btn topbar-notification" title="Notifications">
@@ -179,6 +182,8 @@
                     <div class="entry-image-wrapper">
                         {% if entry.image_upload %}
                             <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="entry-image" onerror="this.style.display='none'">
+                        {% elif entry.entry_images.first %}
+                            <img src="{{ entry.entry_images.first.image.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="entry-image" onerror="this.style.display='none'">
                         {% else %}
                             <div class="entry-image-placeholder" style="--entry-color: {% cycle '#6C5CE7' '#00B894' '#FDCB6E' '#E17055' '#0984E3' '#A29BFE' %}">
                                 <div class="entry-image-icon">📊</div>
@@ -198,7 +203,7 @@
                         <div class="entry-excerpt">
                             {% if entry.description %}
                                 {{ entry.description|truncatewords:25 }}
-                            {% elif entry.content and not entry.image_upload %}
+                            {% elif entry.content and not entry.image_upload and not entry.entry_images.first %}
                                 {{ entry.content|truncatewords:25 }}
                             {% else %}
                                 View this post to see the full content.

@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Create Post - Social Distribution</title>
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
 </head>
 <body>
     <div class="dashboard-container">
@@ -141,6 +142,12 @@
                                 {% for error in form.image_upload.errors %}<li>{{ error }}</li>{% endfor %}
                             </ul>
                         {% endif %}
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label" for="id_additional_images">Additional Images (Optional)</label>
+                        <input type="file" name="additional_images" id="id_additional_images" multiple accept="image/*" class="form-file-input">
+                        <p class="form-help">Select multiple images to add to your post. PNG, JPG, JPEG supported.</p>
                     </div>
 
                     {% if form.non_field_errors %}

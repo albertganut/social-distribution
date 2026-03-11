@@ -64,7 +64,8 @@ class Entry(models.Model):
     #story #15 & #49: handling image uploads
     image_upload = models.ImageField(upload_to='entry_images/', blank=True, null=True)
 
-    #story #29 & #62: metadata and soft delete
+    # Multiple images per post (additional images beyond image_upload)
+    # story #29 & #62: metadata and soft delete
     published = models.DateTimeField(default=timezone.now)
     visibility = models.CharField(max_length=20, choices=VISIBILITY_CHOICES, default='PUBLIC')
     is_deleted = models.BooleanField(default=False)  # Deprecated: use visibility='DELETED' instead
@@ -79,6 +80,19 @@ class Entry(models.Model):
 
     def __str__(self):
         return f"{self.title} by {self.author.username}"
+
+
+class EntryImage(models.Model):
+    """Additional images for a post (supplements image_upload)."""
+    entry = models.ForeignKey(Entry, on_delete=models.CASCADE, related_name='entry_images')
+    image = models.ImageField(upload_to='entry_images/')
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return f"Image for {self.entry.title}"
 
 
 class Comment(models.Model):

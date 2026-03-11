@@ -6,7 +6,7 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
 from django.views.decorators.http import require_POST
-from .models import Entry, Author, Follow, FollowRequest
+from .models import Entry, Author, EntryImage, Follow, FollowRequest
 from .forms import EntryForm, AuthorProfileForm
 
 #story #9: make entries
@@ -24,6 +24,9 @@ def create_entry(request):
             entry = form.save(commit=False)
             entry.author = current_author
             entry.save()
+            # Save additional images (multiple images per post)
+            for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
+                EntryImage.objects.create(entry=entry, image=f, order=idx)
             return redirect('stream')
     else:
         form = EntryForm()
@@ -37,12 +40,12 @@ def user_is_author_owner(request_user, author):
 #story #28: view stream story #21: Stream shows all posts except deleted 
 def stream_view(request):
     #filtering out deleted (#62) 
-    entries = Entry.objects.select_related('author', 'author__user').exclude(visibility='DELETED').order_by('-published')
+    entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images').exclude(visibility='DELETED').order_by('-published')
     return render(request, 'stream.html', {'entries': entries})
 
 #story 35: authors can view PUBLIC entries
 def public_stream_view(request):
-    entries = Entry.objects.select_related('author', 'author__user').filter(visibility='PUBLIC').order_by('-published')
+    entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images').filter(visibility='PUBLIC').order_by('-published')
     return render(request, 'public_stream_view.html', {'entries': entries})
 
 #story #29: link to entry
@@ -76,7 +79,7 @@ def author_profile(request, author_serial):
     """
 
     author = get_object_or_404(Author, id=author_serial)
-    entries = Entry.objects.select_related('author', 'author__user').filter(author=author, visibility="PUBLIC").order_by("-published")
+    entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images').filter(author=author, visibility="PUBLIC").order_by("-published")
 
     if not author.fqid or not author.host or not author.web:
         assign_author_urls(author, request)
@@ -289,14 +292,17 @@ def edit_entry_view(request, pk):
         form = EntryForm(request.POST, request.FILES, instance=entry)
         if form.is_valid():
             entry = form.save(commit=False)
-            # Image handling is now done in Entry.save() method
-            # Just save the entry - Django will handle the file upload
             entry.save()
+            # Save additional images (multiple images per post)
+            for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
+                EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
             return redirect("entry_detail", pk=entry.uuid)
     else:
         form = EntryForm(instance=entry)
 
+    is_image = bool(entry.image_upload or entry.entry_images.exists() or entry.content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG))
     return render(request, "edit_entry.html", {
-        "form": form, 
+        "form": form,
         "entry": entry,
+        "is_image": is_image,
     })

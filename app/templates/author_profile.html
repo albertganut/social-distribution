@@ -5,57 +5,114 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ author.display_name|default:author.username }}'s Profile - Social Distribution</title>
+    <title>{{ author.display_name|default:author.username }} - Social Distribution</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
 </head>
 <body>
     <div class="dashboard-container">
         <aside class="sidebar">
             <div class="sidebar-header">
-                <div class="sidebar-logo">Social Distribution</div>
+                <div class="sidebar-brand">
+                    <div class="sidebar-logo-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <rect width="24" height="24" rx="6" fill="url(#logoGradient)"/>
+                            <defs>
+                                <linearGradient id="logoGradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                                    <stop stop-color="#4f46e5"/>
+                                    <stop offset="1" stop-color="#6366f1"/>
+                                </linearGradient>
+                            </defs>
+                            <path d="M12 8L14 10L12 12M10 10H14" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <div class="sidebar-logo-text">
+                        <span class="sidebar-logo-primary">Social</span>
+                        <span class="sidebar-logo-secondary">Distribution</span>
+                    </div>
+                </div>
             </div>
             <nav class="sidebar-nav">
-                <a href="{% url 'stream' %}" class="nav-item">
-                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
-                    </svg>
-                    <span>Stream</span>
-                </a>
-                <a href="{% url 'public_stream_view' %}" class="nav-item">
-                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
-                    </svg>
-                    <span>Explore</span>
-                </a>
-                <a href="{% url 'create_entry' %}" class="nav-item">
-                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
-                    </svg>
-                    <span>Create Post</span>
-                </a>
+                <div class="nav-section">
+                    <div class="nav-section-label">Main</div>
+                    <a href="{% url 'stream' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+                            </svg>
+                            <span class="nav-label">Stream</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                    <a href="{% url 'public_stream_view' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                            </svg>
+                            <span class="nav-label">Explore</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                    <a href="{% url 'create_entry' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path>
+                            </svg>
+                            <span class="nav-label">Create Post</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                </div>
                 {% if user.is_authenticated %}
-                <a href="{% url 'author_profile' user.author.id %}" class="nav-item active">
-                    <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
-                    </svg>
-                    <span>Profile</span>
-                </a>
-                <form action="{% url 'logout' %}" method="post" style="margin-top: auto; padding: var(--space-md);">
-                    {% csrf_token %}
-                    <button type="submit" class="nav-item" style="width: 100%; background: rgba(239, 68, 68, 0.1); color: var(--danger); border: none;">
-                        <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
-                        </svg>
-                        <span>Logout</span>
-                    </button>
-                </form>
+                <div class="nav-section">
+                    <div class="nav-section-label">Account</div>
+                    <a href="{% url 'author_profile' user.author.id %}" class="nav-item active">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
+                            </svg>
+                            <span class="nav-label">Profile</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                </div>
                 {% endif %}
             </nav>
+            {% if user.is_authenticated %}
+            <div class="sidebar-footer">
+                <div class="sidebar-user">
+                    <div class="sidebar-user-avatar">{{ user.username|first|upper }}</div>
+                    <div class="sidebar-user-info">
+                        <div class="sidebar-user-name">{{ user.username }}</div>
+                        <div class="sidebar-user-email">{{ user.email|default:"User" }}</div>
+                    </div>
+                </div>
+                <form action="{% url 'logout' %}" method="post" class="sidebar-logout">
+                    {% csrf_token %}
+                    <button type="submit" class="nav-item nav-item-danger">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
+                            </svg>
+                            <span class="nav-label">Logout</span>
+                        </div>
+                    </button>
+                </form>
+            </div>
+            {% else %}
+            <div class="sidebar-footer">
+                <a href="{% url 'login' %}" class="btn btn-primary btn-block">Sign In</a>
+                <a href="{% url 'signup' %}" class="btn btn-outline btn-block" style="margin-top: var(--space-sm);">Create Account</a>
+            </div>
+            {% endif %}
         </aside>
 
         <main class="main-content">
             <div class="topbar">
-                <div>
+                <div class="topbar-left">
                     <a href="{% url 'stream' %}" class="back-link">
                         <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
@@ -63,72 +120,79 @@
                         Back to Stream
                     </a>
                     <h1 class="topbar-title">{{ author.display_name|default:author.username }}</h1>
+                    <p class="topbar-subtitle">Author profile</p>
                 </div>
-                <div class="topbar-actions">
-                    <button class="theme-toggle" onclick="toggleTheme()">
-                        <span class="theme-toggle-icon"></span>
-                        <span class="theme-toggle-text">Theme</span>
+                <div class="topbar-right">
+                    <button class="topbar-action-btn theme-toggle" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
+                        <span class="theme-toggle-icon">
+                            <svg class="topbar-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path>
+                            </svg>
+                        </span>
                     </button>
                     {% if user.is_authenticated %}
-                    <div class="user-menu">
-                        <div class="user-avatar">{{ user.username|first|upper }}</div>
-                        <span>{{ user.username }}</span>
+                    <div class="topbar-user-menu">
+                        <div class="topbar-user-avatar">{{ user.username|first|upper }}</div>
+                        <div class="topbar-user-info">
+                            <span class="topbar-user-name">{{ user.username }}</span>
+                        </div>
+                        <svg class="topbar-icon topbar-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                        </svg>
                     </div>
                     {% endif %}
                 </div>
             </div>
 
-            <div class="card fade-in">
-                <div style="display: flex; align-items: center; gap: var(--space-lg); margin-bottom: var(--space-xl);">
+            <div class="card fade-in profile-card">
+                <div class="profile-header">
                     {% if author.profile_image %}
-                        <img src="{{ author.profile_image }}" alt="Profile picture" class="profile-image">
+                        <img src="{{ author.profile_image }}" alt="Profile" class="profile-image">
                     {% else %}
-                        <div class="profile-image" style="background: var(--accent-primary); color: white; display: flex; align-items: center; justify-content: center; font-size: var(--font-size-2xl); font-weight: 600;">
+                        <div class="profile-avatar-placeholder">
                             {{ author.display_name|default:author.username|first|upper }}
                         </div>
                     {% endif %}
-                    <div style="flex: 1;">
-                        <h2 style="margin: 0 0 var(--space-sm);">{{ author.display_name|default:author.username }}</h2>
+                    <div class="profile-info">
+                        <h2 class="profile-name">{{ author.display_name|default:author.username }}</h2>
                         {% if author.github %}
-                            <p style="margin: 0 0 var(--space-xs);">
-                                <a href="{{ author.github }}" target="_blank" style="display: inline-flex; align-items: center; gap: var(--space-sm);">
-                                    <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24">
-                                        <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
-                                    </svg>
-                                    {{ author.github }}
-                                </a>
-                            </p>
+                            <a href="{{ author.github }}" target="_blank" rel="noopener" class="profile-link">
+                                <svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24" class="profile-link-icon">
+                                    <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
+                                </svg>
+                                {{ author.github }}
+                            </a>
                         {% endif %}
-                        <p style="margin: 0; color: var(--text-secondary); font-size: var(--font-size-sm);">
-                            <span class="text-muted">UUID:</span> {{ author.id }}<br>
-                            <span class="text-muted">Host:</span> {{ author.host }}
-                        </p>
+                        <div class="profile-meta">
+                            <span class="profile-meta-label">UUID:</span> {{ author.id }}<br>
+                            <span class="profile-meta-label">Host:</span> {{ author.host }}
+                        </div>
                     </div>
                 </div>
 
                 {% if request.user == author.user %}
-                <div style="display: flex; gap: var(--space-md); margin-bottom: var(--space-lg);">
-                    <a href="{% url 'edit_profile_view' author.id %}" class="btn btn-primary">Edit Profile</a>
-                    <form action="{% url 'logout' %}" method="post" style="display: inline;">
+                <div class="profile-actions">
+                    <a href="{% url 'edit_profile_view' author.id %}" class="btn btn-primary btn-sm">Edit Profile</a>
+                    <form action="{% url 'logout' %}" method="post" class="profile-action-form">
                         {% csrf_token %}
-                        <button type="submit" class="btn btn-secondary">Log out</button>
+                        <button type="submit" class="btn btn-outline btn-sm">Log out</button>
                     </form>
                 </div>
 
                 {% if pending_requests %}
-                <div style="margin-top: var(--space-xl); padding-top: var(--space-xl); border-top: 1px solid var(--border);">
-                    <h3 style="margin-bottom: var(--space-lg);">Pending Follow Requests</h3>
+                <div class="follow-requests-section">
+                    <h3 class="follow-requests-title">Pending Follow Requests</h3>
                     {% for follow_request in pending_requests %}
                     <div class="follow-request">
                         <div class="follow-request-info">
                             <strong>{{ follow_request.requester.display_name|default:follow_request.requester.username }}</strong> wants to follow you.
                         </div>
                         <div class="follow-request-actions">
-                            <form method="post" action="{% url 'approve_follow_request' author.id follow_request.id %}" style="display: inline;">
+                            <form method="post" action="{% url 'approve_follow_request' author.id follow_request.id %}">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-primary btn-sm">Approve</button>
                             </form>
-                            <form method="post" action="{% url 'deny_follow_request' author.id follow_request.id %}" style="display: inline;">
+                            <form method="post" action="{% url 'deny_follow_request' author.id follow_request.id %}">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-secondary btn-sm">Deny</button>
                             </form>
@@ -139,10 +203,10 @@
                 {% endif %}
 
                 {% else %}
-                <div style="margin-bottom: var(--space-lg);">
+                <div class="profile-actions">
                     <form method="post" action="{% url 'follow_author' author.id %}">
                         {% csrf_token %}
-                        <button type="submit" class="btn btn-primary">
+                        <button type="submit" class="btn btn-primary btn-sm">
                             {% if is_following %}Unfollow
                             {% elif has_pending_request %}Cancel Request
                             {% else %}Follow{% endif %}
@@ -153,44 +217,60 @@
             </div>
 
             <div class="card fade-in">
-                <h2 style="margin-bottom: var(--space-lg);">Public Entries</h2>
-                {% for entry in entries %}
-                <article class="entry fade-in">
-                    <div class="entry-header">
-                        <div>
-                            <h3 class="entry-title">
-                                <a href="{% url 'entry_detail' entry.uuid %}">{{ entry.title|default:"Untitled Post" }}</a>
-                            </h3>
-                            <div class="entry-meta">
-                                <span>{{ entry.published|date:"M d, Y" }}</span>
-                            </div>
-                        </div>
-                        {% if request.user == entry.author.user %}
-                        <div class="entry-actions">
-                            <a href="{% url 'edit_entry' entry.uuid %}" class="btn btn-secondary btn-sm">Edit</a>
-                            <form method="post" action="{% url 'delete_entry' entry.uuid %}" style="display: inline;">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-danger btn-sm">Delete</button>
-                            </form>
-                        </div>
-                        {% endif %}
-                    </div>
-                    <div class="entry-content">
-                        {% if entry.image_upload %}
-                            <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" onerror="this.style.display='none'">
-                        {% else %}
-                            {{ entry.content|render_markdown:entry.content_type }}
-                        {% endif %}
-                    </div>
-                    <div class="entry-actions">
-                        <a href="{% url 'entry_detail' entry.uuid %}" class="btn btn-secondary btn-sm">View Post</a>
-                    </div>
-                </article>
-                {% empty %}
-                <div class="empty-state">
-                    <p>No public entries yet.</p>
+                <div class="card-header">
+                    <h2 class="card-title">Public Posts</h2>
+                    <span class="card-count-badge">{{ entries|length }} posts</span>
                 </div>
-                {% endfor %}
+                <div class="profile-entries">
+                    {% for entry in entries %}
+                    <article class="entry profile-entry">
+                        <div class="profile-entry-header">
+                            <div class="profile-entry-title-row">
+                                <h3 class="entry-title">
+                                    <a href="{% url 'entry_detail' entry.uuid %}">{{ entry.title|default:"Untitled Post" }}</a>
+                                </h3>
+                                <span class="profile-entry-date">{{ entry.published|date:"M d, Y" }}</span>
+                            </div>
+                            {% if request.user == entry.author.user %}
+                            <div class="profile-entry-actions">
+                                <a href="{% url 'edit_entry' entry.uuid %}" class="btn btn-secondary btn-sm">Edit</a>
+                                <form method="post" action="{% url 'delete_entry' entry.uuid %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                                </form>
+                            </div>
+                            {% endif %}
+                        </div>
+                        <div class="profile-entry-content">
+                            {% if entry.image_upload or entry.entry_images.all %}
+                                <div class="profile-entry-images">
+                                    {% if entry.image_upload %}
+                                    <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="profile-entry-img" loading="lazy" onerror="this.style.display='none'">
+                                    {% endif %}
+                                    {% for img in entry.entry_images.all %}
+                                    <img src="{{ img.image.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="profile-entry-img" loading="lazy" onerror="this.style.display='none'">
+                                    {% endfor %}
+                                </div>
+                            {% endif %}
+                            {% if entry.content %}
+                                <div class="profile-entry-text">
+                                    {{ entry.content|render_markdown:entry.content_type }}
+                                </div>
+                            {% endif %}
+                        </div>
+                        <div class="profile-entry-footer">
+                            <a href="{% url 'entry_detail' entry.uuid %}" class="btn btn-primary btn-sm">View Post</a>
+                        </div>
+                    </article>
+                    {% empty %}
+                    <div class="empty-state">
+                        <svg class="empty-state-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                        </svg>
+                        <p>No public posts yet.</p>
+                    </div>
+                    {% endfor %}
+                </div>
             </div>
         </main>
     </div>
