@@ -8,6 +8,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ entry.title }} - Social Distribution</title>
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
 </head>
 <body>
     <div class="dashboard-container">
@@ -98,10 +99,20 @@
                 </div>
 
                 <div class="entry-content">
-                    {% if entry.image_upload %}
-                        <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" onerror="this.style.display='none'">
-                    {% else %}
-                        {{ entry.content|render_markdown:entry.content_type }}
+                    {% if entry.image_upload or entry.entry_images.all %}
+                        <div class="entry-images-gallery">
+                            {% if entry.image_upload %}
+                                <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="entry-gallery-img" loading="lazy" onerror="this.style.display='none'">
+                            {% endif %}
+                            {% for img in entry.entry_images.all %}
+                                <img src="{{ img.image.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="entry-gallery-img" loading="lazy" onerror="this.style.display='none'">
+                            {% endfor %}
+                        </div>
+                    {% endif %}
+                    {% if entry.content %}
+                        <div class="entry-text-content">
+                            {{ entry.content|render_markdown:entry.content_type }}
+                        </div>
                     {% endif %}
                 </div>
             </div>

@@ -1,5 +1,11 @@
 // Theme Toggle Functionality
 (function() {
+  // Set theme immediately to prevent flash (runs before DOM ready)
+  const savedTheme = localStorage.getItem('theme');
+  const systemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const initialTheme = savedTheme || (systemDark ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme', initialTheme);
+
   // Get theme from localStorage or default to light
   const getTheme = () => {
     const savedTheme = localStorage.getItem('theme');
