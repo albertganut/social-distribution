@@ -2444,17 +2444,28 @@ img {
 
 .profile-entry-images {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--space-md);
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--space-sm);
   margin-bottom: var(--space-md);
 }
 
 .profile-entry-img {
   width: 100%;
-  height: 180px;
+  aspect-ratio: 1;
   object-fit: cover;
   border-radius: var(--radius);
   border: 1px solid var(--border);
+  background: var(--muted);
+  transition: var(--transition);
+}
+
+[data-theme="dark"] .profile-entry-img {
+  border-color: rgba(84, 84, 88, 0.5);
+  background: var(--tertiary-system-background);
+}
+
+.profile-entry-images:hover .profile-entry-img {
+  border-color: var(--border-hover);
 }
 
 .profile-entry-text {
@@ -2480,59 +2491,298 @@ img {
   background: rgba(255, 255, 255, 0.04);
 }
 
-/* ========== Entry Detail - Image Gallery ========== */
+/* ========== Entry Detail - iOS 18 Image Gallery ========== */
 .entry-images-gallery {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: var(--space-md);
   margin-bottom: var(--space-lg);
 }
 
+.entry-gallery-img:only-child {
+  aspect-ratio: auto;
+  max-height: 480px;
+  object-fit: contain;
+}
+
 .entry-gallery-img {
   width: 100%;
-  max-height: 400px;
-  object-fit: contain;
-  border-radius: var(--radius);
+  aspect-ratio: 4/3;
+  object-fit: cover;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
+  background: var(--muted);
+  transition: var(--transition);
+}
+
+[data-theme="dark"] .entry-gallery-img {
+  border-color: rgba(84, 84, 88, 0.5);
+  background: var(--tertiary-system-background);
+}
+
+.entry-gallery-img:hover {
+  border-color: var(--border-hover);
 }
 
 .entry-text-content {
-  margin-top: var(--space-md);
+  margin-top: var(--space-lg);
 }
 
-/* ========== Form File Input ========== */
-.form-file-input {
+/* ========== iOS 18 Image Picker (Figma Kit) ========== */
+.ios-images-section {
+  margin-bottom: var(--space-xl);
+}
+
+.ios-image-picker {
+  position: relative;
+}
+
+.ios-image-input {
+  position: absolute;
+  width: 0.1px;
+  height: 0.1px;
+  opacity: 0;
+  overflow: hidden;
+  z-index: -1;
+}
+
+.ios-drop-zone {
+  --ios-drop-bg: var(--secondary-system-background);
+  --ios-drop-border: var(--separator);
+  --ios-drop-hover: var(--system-fill);
+  --ios-drop-icon: var(--tertiary-label);
+  --ios-drop-text: var(--secondary-label);
+  --ios-drop-hint: var(--tertiary-label);
+  min-height: 180px;
+  border: 2px dashed var(--ios-drop-border);
+  border-radius: var(--radius-lg);
+  background: var(--ios-drop-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-xl);
+  cursor: pointer;
+  transition: var(--theme-transition);
+}
+
+[data-theme="dark"] .ios-drop-zone {
+  --ios-drop-bg: var(--tertiary-system-background);
+  --ios-drop-border: rgba(84, 84, 88, 0.6);
+  --ios-drop-hover: rgba(255, 255, 255, 0.08);
+  --ios-drop-icon: rgba(235, 235, 245, 0.5);
+  --ios-drop-text: rgba(235, 235, 245, 0.72);
+  --ios-drop-hint: rgba(235, 235, 245, 0.45);
+}
+
+.ios-drop-zone:hover,
+.ios-drop-zone:focus-visible {
+  background: var(--ios-drop-hover);
+  border-color: var(--accent-primary);
+  outline: none;
+}
+
+.ios-drop-zone.is-dragover {
+  background: var(--accent-light);
+  border-color: var(--accent-primary);
+}
+
+[data-theme="dark"] .ios-drop-zone.is-dragover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.ios-drop-zone.has-files {
+  min-height: 120px;
+  padding: var(--space-md);
+  justify-content: flex-start;
+  border-style: solid;
+}
+
+.ios-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+  text-align: center;
+}
+
+.ios-empty-state.is-hidden {
+  display: none;
+}
+
+.ios-has-images-state.is-hidden {
+  display: none;
+}
+
+.ios-has-images-state {
   width: 100%;
-  padding: var(--space-sm) var(--space-md);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.ios-drop-icon {
+  color: var(--ios-drop-icon);
+  margin-bottom: var(--space-xs);
+}
+
+.ios-drop-icon svg {
+  display: block;
+}
+
+.ios-drop-text {
   font-size: var(--font-size-sm);
-  font-family: inherit;
-  color: var(--foreground);
+  font-weight: 500;
+  color: var(--ios-drop-text);
+}
+
+.ios-drop-hint {
+  font-size: var(--font-size-xs);
+  color: var(--ios-drop-hint);
+}
+
+.ios-preview-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  justify-content: center;
+  width: 100%;
+}
+
+.ios-preview-grid.has-items {
+  justify-content: flex-start;
+}
+
+.ios-thumb {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  flex-shrink: 0;
   background: var(--muted);
   border: 1px solid var(--border);
+}
+
+[data-theme="dark"] .ios-thumb {
+  background: var(--tertiary-system-background);
+  border-color: rgba(84, 84, 88, 0.5);
+}
+
+.ios-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ios-thumb-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ios-thumb-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: var(--transition);
+}
+
+.ios-thumb-remove:hover {
+  background: var(--danger);
+}
+
+.ios-add-btn {
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  color: var(--accent-primary);
+  background: transparent;
+  border: 1px solid var(--accent-primary);
   border-radius: var(--radius);
   cursor: pointer;
   transition: var(--transition);
 }
 
-.form-file-input::-webkit-file-upload-button {
-  padding: var(--space-sm) var(--space-md);
-  margin-right: var(--space-md);
-  background: var(--primary);
-  color: var(--primary-foreground);
-  border: none;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  font-size: var(--font-size-xs);
+[data-theme="dark"] .ios-add-btn {
+  color: rgba(235, 235, 245, 0.95);
+  border-color: rgba(255, 255, 255, 0.35);
 }
 
-[data-theme="dark"] .form-file-input {
+.ios-add-btn:hover {
+  background: var(--accent-light);
+}
+
+[data-theme="dark"] .ios-add-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ios-drop-zone-compact {
+  min-height: 100px;
+}
+
+.ios-drop-zone-compact .ios-drop-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.ios-existing-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+
+.ios-thumb-existing {
+  position: relative;
+  width: 80px;
+  height: 80px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--muted);
+  border: 1px solid var(--border);
+}
+
+[data-theme="dark"] .ios-thumb-existing {
   background: var(--tertiary-system-background);
-  border-color: rgba(84, 84, 88, 0.65);
+  border-color: rgba(84, 84, 88, 0.5);
 }
 
-[data-theme="dark"] .form-file-input::-webkit-file-upload-button {
-  background: rgba(255, 255, 255, 0.15);
-  color: #ffffff;
+.ios-thumb-existing img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ios-images-help {
+  margin-top: var(--space-sm);
 }
 
 /* ========== Mobile Menu Toggle ========== */

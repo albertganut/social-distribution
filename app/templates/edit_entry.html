@@ -124,29 +124,6 @@
                         </div>
                     </div>
 
-                    <!-- Current Image Display (if exists) -->
-                    {% if is_image %}
-                        <div class="form-group">
-                            <label class="form-label">Current Image</label>
-                            <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-lg); text-align: center; margin-bottom: var(--space-md);">
-                                <div style="max-width: 100%; max-height: 400px; margin: 0 auto; border-radius: var(--radius); overflow: hidden; background: var(--bg-secondary);">
-                                    <img id="current-image" src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="Current image" loading="lazy" style="max-width: 100%; max-height: 400px; object-fit: contain; display: block;" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-                                    <div style="display: none; width: 100%; height: 200px; align-items: center; justify-content: center; color: var(--text-muted);">
-                                        <div>
-                                            <svg width="48" height="48" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="opacity: 0.5; margin-bottom: var(--space-sm);">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
-                                            </svg>
-                                            <p>Image not available</p>
-                                        </div>
-                                    </div>
-                                </div>
-                                <p style="margin-top: var(--space-md); color: var(--text-secondary); font-size: var(--font-size-sm);">
-                                    Upload a new image below to replace this one, or change Content Type to text to remove the image.
-                                </p>
-                            </div>
-                        </div>
-                    {% endif %}
-
                     <div class="form-group" id="content-field-group" {% if entry.image_upload %}style="display: none;"{% endif %}>
                         <label class="form-label" for="{{ form.content.id_for_label }}">Content (Optional - Text or Markdown)</label>
                         {{ form.content }}
@@ -157,21 +134,44 @@
                         {% endif %}
                     </div>
 
-                    <div class="form-group">
-                        <label class="form-label" for="{{ form.image_upload.id_for_label }}">Upload New Image (Optional)</label>
-                        {{ form.image_upload }}
-                        {% if form.image_upload.errors %}
-                            <ul class="errorlist">
-                                {% for error in form.image_upload.errors %}<li>{{ error }}</li>{% endfor %}
-                            </ul>
-                        {% endif %}
-                        <p class="form-help">{% if is_image %}Uploading a new image will replace the current one.{% else %}Select an image file (PNG, JPG, or JPEG).{% endif %}</p>
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label" for="id_additional_images">Add More Images (Optional)</label>
-                        <input type="file" name="additional_images" id="id_additional_images" multiple accept="image/*" class="form-file-input">
-                        <p class="form-help">Select multiple images to add to this post. Existing additional images are preserved.</p>
+                    <div class="form-group ios-images-section">
+                        <label class="form-label">Images</label>
+                        <div class="ios-image-picker">
+                            {% if entry.image_upload or entry.entry_images.all %}
+                            <div class="ios-existing-grid">
+                                {% if entry.image_upload %}
+                                <div class="ios-thumb-existing">
+                                    <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="" loading="lazy" onerror="this.parentElement.style.display='none'">
+                                    <span class="ios-thumb-badge">1</span>
+                                </div>
+                                {% endif %}
+                                {% for img in entry.entry_images.all %}
+                                <div class="ios-thumb-existing">
+                                    <img src="{{ img.image.url }}?t={{ entry.uuid }}" alt="" loading="lazy" onerror="this.parentElement.style.display='none'">
+                                    <span class="ios-thumb-badge">{{ forloop.counter|add:1 }}</span>
+                                </div>
+                                {% endfor %}
+                            </div>
+                            {% endif %}
+                            <input type="file" name="new_images" id="id_new_images" multiple accept="image/*" class="ios-image-input" tabindex="-1">
+                            <div class="ios-drop-zone ios-drop-zone-compact" tabindex="0" role="button" aria-label="Add or replace images">
+                                <div class="ios-empty-state {% if entry.image_upload or entry.entry_images.all %}is-hidden{% endif %}" id="ios-empty-edit">
+                                    <div class="ios-drop-icon">
+                                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                                            <circle cx="8.5" cy="8.5" r="1.5"/>
+                                            <path d="M21 15l-5-5L5 21"/>
+                                        </svg>
+                                    </div>
+                                    <span class="ios-drop-text">Drop or tap to add images</span>
+                                </div>
+                                <div class="ios-has-images-state {% if not entry.image_upload and not entry.entry_images.all %}is-hidden{% endif %}">
+                                    <div class="ios-preview-grid has-items"></div>
+                                    <button type="button" class="ios-add-btn">Add or replace images</button>
+                                </div>
+                            </div>
+                        </div>
+                        <p class="form-help ios-images-help">First new image replaces the main; others are added. Existing images shown above.</p>
                     </div>
 
                     {% if form.non_field_errors %}
@@ -198,6 +198,7 @@
     </button>
 
     <script src="{% static 'js/theme.js' %}"></script>
+    <script src="{% static 'js/image-picker.js' %}"></script>
     <script>
         // Show/hide content field based on content type
         document.addEventListener('DOMContentLoaded', function() {

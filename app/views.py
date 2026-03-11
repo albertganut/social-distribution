@@ -24,9 +24,17 @@ def create_entry(request):
             entry = form.save(commit=False)
             entry.author = current_author
             entry.save()
-            # Save additional images (multiple images per post)
-            for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
-                EntryImage.objects.create(entry=entry, image=f, order=idx)
+            # Unified images: first -> image_upload, rest -> EntryImage
+            images = request.FILES.getlist('images')
+            if images:
+                entry.image_upload = images[0]
+                entry.save(update_fields=['image_upload'])
+                for idx, f in enumerate(images[1:], start=0):
+                    EntryImage.objects.create(entry=entry, image=f, order=idx)
+            else:
+                # Fallback: legacy image_upload + additional_images
+                for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
+                    EntryImage.objects.create(entry=entry, image=f, order=idx)
             return redirect('stream')
     else:
         form = EntryForm()
@@ -293,9 +301,18 @@ def edit_entry_view(request, pk):
         if form.is_valid():
             entry = form.save(commit=False)
             entry.save()
-            # Save additional images (multiple images per post)
-            for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
-                EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
+            # Unified new_images: first replaces image_upload, rest append to EntryImage
+            new_images = request.FILES.getlist('new_images')
+            if new_images:
+                entry.image_upload = new_images[0]
+                entry.save(update_fields=['image_upload'])
+                for idx, f in enumerate(new_images[1:]):
+                    EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
+            else:
+                # Legacy: image_upload replace + additional_images append
+                add_images = request.FILES.getlist('additional_images', [])
+                for idx, f in enumerate(add_images):
+                    EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
             return redirect("entry_detail", pk=entry.uuid)
     else:
         form = EntryForm(instance=entry)
