@@ -91,11 +91,14 @@
                             <span class="text-muted">{{ entry.visibility }}</span>
                         </div>
                     </div>
-                    {% if user.is_authenticated and user == entry.author.user %}
+                    
                     <div class="entry-actions">
-                        <a href="{% url 'edit_entry' entry.uuid %}" class="btn btn-secondary btn-sm">Edit Entry</a>
+                        <button onclick="copyShareLink('{{ request.build_absolute_uri }}')" class="btn btn-secondary btn-sm">Copy Link</button>
+                        
+                        {% if user.is_authenticated and user == entry.author.user %}
+                            <a href="{% url 'edit_entry' entry.uuid %}" class="btn btn-secondary btn-sm">Edit Entry</a>
+                        {% endif %}
                     </div>
-                    {% endif %}
                 </div>
 
                 <div class="entry-content">
@@ -126,5 +129,15 @@
     </button>
 
     <script src="{% static 'js/theme.js' %}"></script>
+
+    <script>
+        function copyShareLink(url) {
+            navigator.clipboard.writeText(url).then(function() {
+                alert('Link copied to clipboard');
+            }).catch(function(err) {
+                console.error('Could not copy text: ', err);
+            });
+        }
+    </script>
 </body>
 </html>
