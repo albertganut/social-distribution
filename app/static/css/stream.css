@@ -1497,6 +1497,13 @@ form table select {
   flex: 1;
 }
 
+.entry-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+
 /* Entry transitions for layout changes */
 .entry.layout-transitioning {
   transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
@@ -1534,17 +1541,16 @@ form table select {
 
 /* Card badge/indicator for visibility */
 .entry-visibility-badge {
-  position: absolute;
-  top: 12px;
-  right: 12px;
+  position: static;
   padding: 3px 10px;
   border-radius: 20px;
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  z-index: 2;
   font-family: var(--font-family);
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .entry-visibility-badge.public {
@@ -1575,10 +1581,11 @@ form table select {
   font-size: 16px;
   font-weight: 600;
   color: var(--text-primary);
-  margin: 0 0 var(--space-sm);
+  margin: 0;
   line-height: 1.4;
   letter-spacing: -0.01em;
   font-family: var(--font-heading);
+  min-width: 0;
 }
 
 .entry-title a {

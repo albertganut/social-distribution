@@ -183,16 +183,18 @@
                                 <div class="entry-image-icon">📊</div>
                             </div>
                         {% endif %}
-                        <span class="entry-visibility-badge {{ entry.visibility|lower }}">{{ entry.visibility }}</span>
                         <div class="entry-image-gradient"></div>
                     </div>
                     
                     <div class="entry-body">
-                        <h3 class="entry-title">
-                            <a href="{% url 'entry_detail' entry.uuid %}">
-                                {{ entry.title|default:"Untitled Post" }}
-                            </a>
-                        </h3>
+                        <div class="entry-title-row">
+                            <h3 class="entry-title">
+                                <a href="{% url 'entry_detail' entry.uuid %}">
+                                    {{ entry.title|default:"Untitled Post" }}
+                                </a>
+                            </h3>
+                            <span class="entry-visibility-badge {{ entry.visibility|lower }}">{{ entry.visibility }}</span>
+                        </div>
                         
                         <div class="entry-excerpt">
                             {% if entry.description %}
