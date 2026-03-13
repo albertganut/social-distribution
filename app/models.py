@@ -14,6 +14,8 @@ class Author(models.Model):
     host = models.URLField(max_length = 500, blank = True, null = True) # stores the API base URL of the Author's node 
     web = models.URLField(max_length = 500, blank = True, null = True) # starts blank and gets filled in if the Author adds anything
     github = models.URLField(max_length = 500, blank = True, null=  True) # starts blank and gets filled in if the Author adds anything
+    # tentative for now, confirm with hazel/ta if its correct - only activity after this time is turned into entries (no backfill)
+    github_activity_synced_at = models.DateTimeField(null=True, blank=True)
     display_name = models.CharField(max_length = 100, null = True, blank = True) # starts blank and gets filled in if the Author adds anything
     profile_image = models.URLField(max_length = 500, blank = True, null = True) # stores the Author's HTML profile URL 
     profile_description = models.CharField(max_length = 300, blank = True, null = True) # starts blank and gets filled in if the Author edits their profile
@@ -204,3 +206,16 @@ class Node(models.Model):
     
     def __str__(self):
         return f"{self.host} ({self.username})"
+
+
+# tentative for now, confirm with hazel/ta if its correct
+class GitHubSyncedEvent(models.Model):
+    author = models.ForeignKey(Author, on_delete=models.CASCADE, related_name='github_synced_events')
+    event_id = models.CharField(max_length=64, help_text="GitHub event id")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = ('author', 'event_id')
+
+    def __str__(self):
+        return f"github:{self.event_id} for {self.author.username}"

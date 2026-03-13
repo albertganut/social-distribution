@@ -1,4 +1,5 @@
 import base64
+import threading
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
 from django.contrib.auth import login, authenticate
@@ -45,9 +46,23 @@ def user_is_author_owner(request_user, author):
     '''Helper function to check if the logged-in user is the owner of the given author profile.'''
     return request_user.is_authenticated and author.user == request_user
 
-#story #28: view stream story #21: Stream shows all posts except deleted 
+#story #28: view stream story #21: Stream shows all posts except deleted
+# tentative for now, confirm with hazel/ta if its correct - auto sync new github activity when author loads stream
 def stream_view(request):
-    #filtering out deleted (#62) 
+    if request.user.is_authenticated and getattr(request.user, "author", None):
+        author = request.user.author
+        if author and author.github:
+            def _sync_github():
+                from app.models import Author as AuthorModel
+                from app.github_activity import sync_author_github_activity
+                try:
+                    a = AuthorModel.objects.get(id=author.id)
+                    sync_author_github_activity(a)
+                except Exception:
+                    pass
+            t = threading.Thread(target=_sync_github, daemon=True)
+            t.start()
+    #filtering out deleted (#62)
     entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images').exclude(visibility='DELETED').order_by('-published')
     return render(request, 'stream.html', {'entries': entries})
 
