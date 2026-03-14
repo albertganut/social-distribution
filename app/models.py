@@ -148,7 +148,7 @@ class Comment(models.Model):
     
     def __str__(self):
         return f"Comment on {self.entry_fqid} by {self.author_fqid or self.author_id}"
-    
+        
 # issue #36: authors can follow authors
 class Follow(models.Model):
     """

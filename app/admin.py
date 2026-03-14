@@ -1,6 +1,6 @@
 from django.contrib import admin
-
-from .models import Author, Entry, EntryImage, Comment, Follow
+from .forms import FollowRequestAdminForm
+from .models import Author, Entry, EntryImage, Comment, Follow, FollowRequest
 
 
 class EntryImageInline(admin.TabularInline):
@@ -16,3 +16,12 @@ class EntryAdmin(admin.ModelAdmin):
 admin.site.register(Author)
 admin.site.register(Follow)
 admin.site.register(Comment)
+
+
+# Register FollowRequest
+class FollowRequestAdmin(admin.ModelAdmin):
+    form = FollowRequestAdminForm
+    list_display = ('requester', 'target', 'created_at')
+
+
+admin.site.register(FollowRequest, FollowRequestAdmin)

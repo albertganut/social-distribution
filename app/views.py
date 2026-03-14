@@ -10,6 +10,20 @@ from django.views.decorators.http import require_POST
 from .models import Entry, Author, EntryImage, Follow, FollowRequest
 from .forms import EntryForm, AuthorProfileForm
 
+def is_follower(viewer, author):
+    '''Helper function to check if the logged-in user is a follower of the given author.'''
+    return Follow.objects.filter(
+        follower_fqid=viewer.fqid, 
+        followee_fqid=author.fqid).exists()
+
+def authors_are_friends(author1, author2):
+    '''Helper function to check if two authors are friends (mutually following each other).'''
+    return (
+        Follow.objects.filter(follower_fqid=author1.fqid, followee_fqid=author2.fqid).exists()
+        and
+        Follow.objects.filter(follower_fqid=author2.fqid, followee_fqid=author1.fqid).exists()
+    )
+    
 #story #9: make entries
 @login_required
 def create_entry(request):
@@ -63,7 +77,55 @@ def stream_view(request):
             t = threading.Thread(target=_sync_github, daemon=True)
             t.start()
     #filtering out deleted (#62)
-    entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images').exclude(visibility='DELETED').order_by('-published')
+    entries = Entry.objects.select_related(
+        'author', 'author__user'
+    ).prefetch_related(
+        'entry_images'
+    ).exclude(
+        visibility='DELETED'
+    ).order_by('-published')
+
+    # Visibility filtering
+    if not request.user.is_authenticated:
+        entries = entries.filter(visibility="PUBLIC")
+
+    else:
+        viewer = request.user.author
+
+        # preload follow relationships
+        following = set(
+            Follow.objects.filter(follower_fqid=viewer.fqid)
+            .values_list("followee_fqid", flat=True)
+        )
+
+        followers = set(
+            Follow.objects.filter(followee_fqid=viewer.fqid)
+            .values_list("follower_fqid", flat=True)
+        )
+
+        friends = following.intersection(followers)
+
+        visible_entries = []
+
+        for entry in entries:
+
+            # author can always see their own entries
+            if entry.author == viewer:
+                visible_entries.append(entry)
+
+            elif entry.visibility == "PUBLIC":
+                visible_entries.append(entry)
+
+            elif entry.visibility == "UNLISTED":
+                if entry.author.fqid in following:
+                    visible_entries.append(entry)
+
+            elif entry.visibility == "FRIENDS":
+                if entry.author.fqid in friends:
+                    visible_entries.append(entry)
+
+        entries = visible_entries
+
     return render(request, 'stream.html', {'entries': entries})
 
 #story 35: authors can view PUBLIC entries
@@ -72,14 +134,59 @@ def public_stream_view(request):
     return render(request, 'public_stream_view.html', {'entries': entries})
 
 #story #29: link to entry
+#story #26: Friends can see friends only, unlisted, and public entries,
+#story #27: Followes can see unlisted and public entries, but not friends-only entries
+#story #30: Only friends can see friends-only entries
 def entry_detail(request, pk):
-    entry = get_object_or_404(Entry, pk=pk)
-    
-    #story #62: don't show deleted entries
+    entry = get_object_or_404(
+        Entry.objects.select_related('author', 'author__user')
+        .prefetch_related('entry_images'),
+        pk=pk
+    )
+
+    # deleted entries are never visible
     if entry.visibility == 'DELETED':
-         return HttpResponseForbidden("entry deleted")
-         
-    return render(request, 'entry_detail.html', {'entry': entry})
+        return HttpResponseForbidden("Entry deleted")
+
+    # public entries are visible to everyone
+    if entry.visibility == 'PUBLIC':
+        return render(request, 'entry_detail.html', {'entry': entry})
+
+    # remaining cases require login
+    if not request.user.is_authenticated:
+        return HttpResponseForbidden("Not allowed")
+
+    viewer = request.user.author
+    owner = entry.author
+
+    # author can always view their own entries
+    if viewer == owner:
+        return render(request, 'entry_detail.html', {'entry': entry})
+
+    # preload follow relationships
+    following = set(
+        Follow.objects.filter(follower_fqid=viewer.fqid)
+        .values_list("followee_fqid", flat=True)
+    )
+
+    followers = set(
+        Follow.objects.filter(followee_fqid=viewer.fqid)
+        .values_list("follower_fqid", flat=True)
+    )
+
+    friends = following.intersection(followers)
+
+    if entry.visibility == 'UNLISTED':
+        if owner.fqid in following or owner.fqid in friends:
+            return render(request, 'entry_detail.html', {'entry': entry})
+        return HttpResponseForbidden("Unlisted entry")
+
+    if entry.visibility == 'FRIENDS':
+        if owner.fqid in friends:
+            return render(request, 'entry_detail.html', {'entry': entry})
+        return HttpResponseForbidden("Friends only entry")
+
+    return HttpResponseForbidden("Not allowed")
 
 def assign_author_urls(author, request):
     """
