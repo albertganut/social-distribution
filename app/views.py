@@ -209,7 +209,7 @@ def author_profile(request, author_serial):
     """
 
     author = get_object_or_404(Author, id=author_serial)
-    entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images').filter(author=author, visibility="PUBLIC").order_by("-published")
+    entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images').filter(author=author, visibility__in=["PUBLIC", "UNLISTED", "FRIENDS"]).order_by("-published")
 
     if not author.fqid or not author.host or not author.web:
         assign_author_urls(author, request)
@@ -282,7 +282,7 @@ def edit_profile_view(request, pk):
     else:
         form = AuthorProfileForm(instance=author)
 
-    entries = Entry.objects.select_related('author', 'author__user').filter(author=author, visibility='PUBLIC').order_by('-published')
+    entries = Entry.objects.select_related('author', 'author__user').filter(author=author, visibility__in=['PUBLIC', 'UNLISTED', 'FRIENDS']).order_by('-published')
 
     return render(request, "edit_profile_view.html", {"form": form, "author": author, "entries": entries})
 

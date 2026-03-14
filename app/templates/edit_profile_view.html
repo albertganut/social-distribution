@@ -119,7 +119,7 @@
             </div>
 
             <div class="card fade-in">
-                <h2>Public Entries</h2>
+                <h2>Your Entries</h2>
                 {% for entry in entries %}
                 <div class="entry-preview" style="margin-bottom: var(--space-lg);">
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: var(--space-md);">
@@ -143,7 +143,7 @@
                 </div>
                 {% empty %}
                 <div class="empty-state">
-                    <p>No public entries yet.</p>
+                    <p>No entries yet.</p>
                 </div>
                 {% endfor %}
             </div>
