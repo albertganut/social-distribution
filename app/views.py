@@ -241,6 +241,17 @@ def author_profile(request, author_serial):
         except Author.DoesNotExist:
             pass
 
+    if not request.user.is_authenticated:
+        entries = entries.filter(visibility="PUBLIC")
+    elif not is_self:
+        current_author = request.user.author
+        if authors_are_friends(current_author, author):
+            pass
+        elif is_following:
+            entries = entries.filter(visibility__in=["PUBLIC", "UNLISTED"])
+        else:
+            entries = entries.filter(visibility="PUBLIC")
+
     return render(request, "author_profile.html", {
         "author": author,
         "entries": entries,
