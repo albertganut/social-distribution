@@ -167,6 +167,16 @@
                             <span class="profile-meta-label">UUID:</span> {{ author.id }}<br>
                             <span class="profile-meta-label">Host:</span> {{ author.host }}
                         </div>
+                        <div class="profile-stats" aria-label="Profile stats">
+                            <a href="{% url 'author_followers_view' author.id %}" class="profile-stat profile-stat-link">
+                                <span class="profile-stat-value">{{ followers_count }}</span>
+                                <span class="profile-stat-label">Followers</span>
+                            </a>
+                            <a href="{% url 'author_following_view' author.id %}" class="profile-stat profile-stat-link">
+                                <span class="profile-stat-value">{{ following_count }}</span>
+                                <span class="profile-stat-label">Following</span>
+                            </a>
+                        </div>
                     </div>
                 </div>
 
