@@ -172,6 +172,20 @@ class EntriesAPITestCase(TestCase):
         self.assertNotIn("Unlisted", content)
         self.assertNotIn("Friends", content)
 
+    def test_author_profile_includes_follower_and_following_counts(self):
+        self.client.login(username="author", password="pass")
+
+        url = reverse("author_profile", kwargs={"author_serial": self.user_author.author.id})
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["followers_count"], 1)
+        self.assertEqual(response.context["following_count"], 1)
+
+        content = response.content.decode()
+        self.assertIn("Followers", content)
+        self.assertIn("Following", content)
+
     def test_unfollow_removes_friends_only_access_and_hides_profile_entry(self):
         self.client.login(username="friend", password="pass")
 
