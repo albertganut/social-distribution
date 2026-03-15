@@ -14,7 +14,7 @@ from django.contrib.auth.decorators import login_required
 from django.utils import timezone
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Q, Count
 from django.conf import settings
 from django.shortcuts import get_object_or_404
 import requests
@@ -152,7 +152,10 @@ def _build_likes_response(object_fqid, request, page=1, size=50):
 def serialize_like(like, request):
     """Serialize like to API format."""
     if like.author_id:
-        author_obj = serialize_author(Author.objects.get(id=like.author_id), request)
+        try:
+            author_obj = serialize_author(Author.objects.get(id=like.author_id), request)
+        except Author.DoesNotExist:
+            author_obj = {"type": "author", "id": like.author_fqid or str(like.author_id)}
     elif like.author_object:
         author_obj = like.author_object
     else:
@@ -290,13 +293,16 @@ def create_comment(request, author_serial):
         if data.get("type") != "comment":
             return JsonResponse({"error": "type must be 'comment'"}, status=400)
         
-        entry_fqid = data.get("entry")
-        parent_fqid = data.get("parent") or data.get("inReplyTo")
+        entry_fqid = (data.get("entry") or "").strip() or None
+        parent_fqid = (data.get("parent") or data.get("inReplyTo") or "").strip() or None
         comment_text = data.get("comment")
         content_type = data.get("contentType", "text/plain")
-        
-        if not comment_text:
+
+        if comment_text is None or (isinstance(comment_text, str) and not comment_text.strip()):
             return JsonResponse({"error": "comment is required"}, status=400)
+        comment_text = str(comment_text).strip()
+        if len(comment_text) > 2000:
+            return JsonResponse({"error": "comment is too long (max 2000 characters)"}, status=400)
         if not entry_fqid and not parent_fqid:
             return JsonResponse({"error": "entry or parent is required"}, status=400)
         
@@ -310,6 +316,8 @@ def create_comment(request, author_serial):
         
         parent_comment = None
         if parent_fqid:
+            if not isinstance(parent_fqid, str) or len(parent_fqid) > 500:
+                return JsonResponse({"error": "Invalid parent comment ID"}, status=400)
             parent_comment = Comment.objects.filter(id=parent_fqid).first()
             if not parent_comment:
                 return JsonResponse({"error": "Parent comment not found"}, status=404)
@@ -500,27 +508,32 @@ def handle_inbox_follow(author, follow_obj, request):
 
 
 @csrf_exempt
-@api_view(['POST'])
+@api_view(['POST', 'DELETE'])
 def create_like(request, author_serial):
     """
-    POST /api/authors/{AUTHOR_SERIAL}/like
-    Create a like on an entry or comment. Body: {"object": "<entry or comment FQID>"}.
-    Sends the like to the object author's inbox (handles same-node directly).
+    POST /api/authors/{AUTHOR_SERIAL}/like - Create a like on an entry or comment.
+    DELETE /api/authors/{AUTHOR_SERIAL}/like - Remove your like. Body: {"object": "<entry or comment FQID>"}.
     """
     try:
         author = get_authenticated_author(request)
         if not author or str(author.id) != str(author_serial):
             return JsonResponse({"error": "Unauthorized"}, status=401)
-        data = request.data if hasattr(request, 'data') else json.loads(request.body)
+        data = request.data if hasattr(request, 'data') else (json.loads(request.body) if request.body else {})
         if not isinstance(data, dict):
             data = dict(data) if data else {}
-        object_fqid = data.get("object")
-        if not object_fqid:
-            return JsonResponse({"error": "object is required"}, status=400)
+        object_fqid = (data.get("object") or "").strip() if isinstance(data.get("object"), str) else data.get("object")
+        object_fqid = str(object_fqid).strip() if object_fqid else None
+        if not object_fqid or len(object_fqid) > 500:
+            return JsonResponse({"error": "object is required (valid entry or comment FQID)"}, status=400)
         author_fqid = get_author_fqid(author, request)
         existing = Like.objects.filter(object=object_fqid).filter(
             Q(author_id=author.id) | Q(author_fqid=author_fqid)
         ).first()
+        if request.method == "DELETE":
+            if existing:
+                existing.delete()
+                return JsonResponse({"message": "Like removed"}, status=200)
+            return JsonResponse({"message": "Like not found"}, status=200)
         if existing:
             return JsonResponse(serialize_like(existing, request), status=200)
         base_url = get_base_url(request)
@@ -567,7 +580,15 @@ def create_like(request, author_serial):
             else:
                 return JsonResponse({"error": "Comment author not found"}, status=404)
         else:
-            entry = Entry.objects.filter(Q(uuid=object_fqid.split("/")[-1]) | Q(fqid=object_fqid)).first()
+            parts = (object_fqid or "").split("/")
+            entry_uuid = (parts[-1] if parts else "").strip() or None
+            try:
+                if entry_uuid:
+                    entry = Entry.objects.filter(Q(uuid=entry_uuid) | Q(fqid=object_fqid)).first()
+                else:
+                    entry = Entry.objects.filter(fqid=object_fqid).first()
+            except (ValueError, TypeError):
+                entry = Entry.objects.filter(fqid=object_fqid).first()
             if entry:
                 target_author = entry.author
                 if is_local_url(get_author_fqid(target_author, request), request):
@@ -798,12 +819,15 @@ def get_single_comment(request, author_serial, entry_serial, comment_fqid_encode
     """GET /api/authors/.../entries/.../comments/{COMMENT_FQID}. DELETE: only entry author can delete."""
     try:
         try:
+            comment_fqid = unquote(comment_fqid_encoded or '')
+        except (UnicodeDecodeError, KeyError, TypeError):
+            return JsonResponse({"error": "Invalid comment ID"}, status=400)
+        try:
             entry = Entry.objects.get(author_id=author_serial, uuid=entry_serial)
         except Entry.DoesNotExist:
             return JsonResponse({"error": "Entry not found"}, status=404)
         if entry.visibility == "DELETED":
             return JsonResponse({"error": "Entry not found"}, status=404)
-        comment_fqid = unquote(comment_fqid_encoded)
         comments_qs = Comment.objects.filter(entry_local=entry, id=comment_fqid)
         comment = comments_qs.first()
         if not comment:
@@ -843,6 +867,31 @@ def get_entry_likes(request, author_serial, entry_serial):
 
 
 @api_view(['GET'])
+def get_entries_counts(request):
+    """GET /api/entries/counts?uuids=uuid1,uuid2,... - batch like and comment counts for stream cards."""
+    try:
+        uuids_param = request.GET.get('uuids', '')
+        if not uuids_param:
+            return JsonResponse({})
+        uuids = [u.strip() for u in uuids_param.split(',') if u.strip()][:100]
+        if not uuids:
+            return JsonResponse({})
+        entries = Entry.objects.filter(uuid__in=uuids).exclude(visibility='DELETED')
+        result = {}
+        for entry in entries:
+            entry_fqid = get_entry_fqid(entry, request)
+            like_count = Like.objects.filter(object=entry_fqid).count()
+            comment_count = Comment.objects.filter(entry_local=entry).count()
+            result[str(entry.uuid)] = {'likes': like_count, 'comments': comment_count}
+        for u in uuids:
+            if u not in result:
+                result[u] = {'likes': 0, 'comments': 0}
+        return JsonResponse(result)
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@api_view(['GET'])
 def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded):
     """GET /api/authors/.../entries/.../comments/{COMMENT_FQID}/likes"""
     try:
@@ -852,7 +901,10 @@ def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded
             return JsonResponse({"error": "Entry not found"}, status=404)
         if entry.visibility == "DELETED":
             return JsonResponse({"error": "Entry not found"}, status=404)
-        comment_fqid = unquote(comment_fqid_encoded)
+        try:
+            comment_fqid = unquote(comment_fqid_encoded or '')
+        except (UnicodeDecodeError, KeyError, TypeError):
+            return JsonResponse({"error": "Invalid comment ID"}, status=400)
         comment = Comment.objects.filter(entry_local=entry, id=comment_fqid).first()
         if not comment:
             return JsonResponse({"error": "Comment not found"}, status=404)

@@ -3185,10 +3185,17 @@ img {
   color: var(--accent-primary);
 }
 
-.comment-like-btn.is-liked,
+.comment-like-btn.is-liked {
+  color: var(--destructive);
+}
+
+.comment-like-btn.is-liked .comment-like-icon {
+  fill: currentColor;
+}
+
 .comment-like-btn:disabled {
   opacity: 0.7;
-  cursor: default;
+  cursor: not-allowed;
 }
 
 .comment-like-icon {
@@ -3252,11 +3259,17 @@ img {
   border-color: var(--destructive);
 }
 
-.entry-like-btn:disabled,
+.entry-like-btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
 .entry-like-btn.entry-like-btn-liked {
-  opacity: 0.8;
-  cursor: default;
   color: var(--destructive);
+}
+
+.entry-like-btn.entry-like-btn-liked .entry-like-icon {
+  fill: currentColor;
 }
 
 .entry-like-btn .entry-like-icon {

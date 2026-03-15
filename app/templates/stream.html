@@ -172,7 +172,7 @@
 
                 <div class="entries-container" id="entries-container" data-layout="list">
                 {% for entry in entries %}
-                <article class="entry fade-in" data-index="{{ forloop.counter0 }}">
+                <article class="entry fade-in" data-index="{{ forloop.counter0 }}" data-entry-uuid="{{ entry.uuid }}">
                     <a href="{% url 'entry_detail' entry.uuid %}" class="entry-image-link">
                         <div class="entry-image-wrapper">
                             {% if entry.image_upload %}
@@ -262,5 +262,6 @@
 
     <script src="{% static 'js/theme.js' %}"></script>
     <script src="{% static 'js/layout.js' %}"></script>
+    <script src="{% static 'js/stream-feed.js' %}"></script>
 </body>
 </html>
