@@ -14,10 +14,10 @@ def render_markdown(text, content_type):
         renderer = commonmark.HtmlRenderer()
         html = renderer.render(ast)
         
-        #clean html for security
+        # Clean HTML for security - no iframe/embed/object (prevents third-party widgets)
         tags = ['p', 'b', 'i', 'strong', 'em', 'h1', 'h2', 'h3', 'a', 'img', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote']
         attrs = {'a': ['href'], 'img': ['src', 'alt', 'title']}
-        clean = bleach.clean(html, tags=tags, attributes=attrs)
+        clean = bleach.clean(html, tags=tags, attributes=attrs, strip=True)
         
         return mark_safe(clean)
     return text

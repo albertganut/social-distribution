@@ -7,7 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
 from django.views.decorators.http import require_POST
-from .models import Entry, Author, EntryImage, Follow, FollowRequest
+from .models import Entry, Author, EntryImage, Follow, FollowRequest, Like
 from .forms import EntryForm, AuthorProfileForm
 
 def is_follower(viewer, author):
@@ -80,7 +80,7 @@ def stream_view(request):
     entries = Entry.objects.select_related(
         'author', 'author__user'
     ).prefetch_related(
-        'entry_images'
+        'entry_images', 'comments'
     ).exclude(
         visibility='DELETED'
     ).order_by('-published')
@@ -126,11 +126,32 @@ def stream_view(request):
 
         entries = visible_entries
 
+    entry_like_counts = _get_entry_like_counts(request, entries)
+    for e in entries:
+        e.like_count = entry_like_counts.get(str(e.uuid), 0)
     return render(request, 'stream.html', {'entries': entries})
+
+def _get_entry_like_counts(request, entries):
+    """Build dict of entry uuid -> like count for display."""
+    if not entries:
+        return {}
+    base = f"{request.scheme}://{request.get_host()}"
+    fqid_to_uuid = {}
+    for e in entries:
+        fqid = e.fqid or f"{base}/api/authors/{e.author.id}/entries/{e.uuid}"
+        fqid_to_uuid[fqid] = str(e.uuid)
+    from django.db.models import Count
+    fqids = list(fqid_to_uuid.keys())
+    counts = dict(Like.objects.filter(object__in=fqids).values('object').annotate(c=Count('id')).values_list('object', 'c'))
+    return {fqid_to_uuid[fqid]: counts.get(fqid, 0) for fqid in fqids}
+
 
 #story 35: authors can view PUBLIC entries
 def public_stream_view(request):
-    entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images').filter(visibility='PUBLIC').order_by('-published')
+    entries = Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images', 'comments').filter(visibility='PUBLIC').order_by('-published')
+    entry_like_counts = _get_entry_like_counts(request, entries)
+    for e in entries:
+        e.like_count = entry_like_counts.get(str(e.uuid), 0)
     return render(request, 'public_stream_view.html', {'entries': entries})
 
 #story #29: link to entry
@@ -148,20 +169,32 @@ def entry_detail(request, pk):
     if entry.visibility == 'DELETED':
         return HttpResponseForbidden("Entry deleted")
 
-    # public entries are visible to everyone
-    if entry.visibility == 'PUBLIC':
-        return render(request, 'entry_detail.html', {'entry': entry})
+    base = f"{request.scheme}://{request.get_host()}"
+    entry_fqid = entry.fqid or f"{base}/api/authors/{entry.author.id}/entries/{entry.uuid}"
+    is_entry_owner = request.user.is_authenticated and getattr(request.user, 'author', None) and request.user.author.id == entry.author.id
+    ctx = {
+        'entry': entry,
+        'api_base': base,
+        'entry_fqid': entry_fqid,
+        'author_id': str(entry.author.id),
+        'entry_uuid': str(entry.uuid),
+        'current_author_id': str(request.user.author.id) if request.user.is_authenticated and getattr(request.user, 'author', None) else None,
+        'can_delete_comments': is_entry_owner,
+        'request_host': request.get_host(),
+        'request_scheme': getattr(request, 'scheme', 'https' if request.is_secure() else 'http'),
+    }
 
-    # remaining cases require login
+    if entry.visibility == 'PUBLIC':
+        return render(request, 'entry_detail.html', ctx)
+
     if not request.user.is_authenticated:
         return HttpResponseForbidden("Not allowed")
 
     viewer = request.user.author
     owner = entry.author
 
-    # author can always view their own entries
     if viewer == owner:
-        return render(request, 'entry_detail.html', {'entry': entry})
+        return render(request, 'entry_detail.html', ctx)
 
     # preload follow relationships
     following = set(
@@ -178,12 +211,12 @@ def entry_detail(request, pk):
 
     if entry.visibility == 'UNLISTED':
         if owner.fqid in following or owner.fqid in friends:
-            return render(request, 'entry_detail.html', {'entry': entry})
+            return render(request, 'entry_detail.html', ctx)
         return HttpResponseForbidden("Unlisted entry")
 
     if entry.visibility == 'FRIENDS':
         if owner.fqid in friends:
-            return render(request, 'entry_detail.html', {'entry': entry})
+            return render(request, 'entry_detail.html', ctx)
         return HttpResponseForbidden("Friends only entry")
 
     return HttpResponseForbidden("Not allowed")

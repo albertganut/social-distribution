@@ -129,6 +129,8 @@ class Comment(models.Model):
     # Entry FQID - stores the FQID of the entry being commented on
     entry_fqid = models.URLField(max_length=500, db_index=True, help_text="FQID of the entry being commented on")
     entry_local = models.ForeignKey(Entry, on_delete=models.CASCADE, null=True, blank=True, related_name='comments', help_text="Local entry reference if entry exists locally")
+    # Parent comment for nested replies (null = top-level comment on entry)
+    parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.CASCADE, related_name='replies')
     comment = models.TextField(help_text="The comment text")
     contentType = models.CharField(max_length=20, choices=CONTENT_TYPES, default=TEXT_PLAIN)
     published = models.DateTimeField(default=timezone.now, db_index=True)
@@ -148,7 +150,24 @@ class Comment(models.Model):
     
     def __str__(self):
         return f"Comment on {self.entry_fqid} by {self.author_fqid or self.author_id}"
-        
+
+
+class Like(models.Model):
+    """Like model for entries and comments. object = FQID of entry or comment."""
+    id = models.URLField(primary_key=True, max_length=500, help_text="FQID of the like")
+    author_id = models.UUIDField(null=True, blank=True)
+    author_fqid = models.URLField(max_length=500, null=True, blank=True)
+    author_object = models.JSONField(null=True, blank=True)
+    object = models.URLField(max_length=500, db_index=True, help_text="FQID of what was liked (entry or comment)")
+    published = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ['-published']
+
+    def __str__(self):
+        return f"Like on {self.object} by {self.author_fqid or self.author_id}"
+
+
 # issue #36: authors can follow authors
 class Follow(models.Model):
     """
