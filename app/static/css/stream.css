@@ -2378,6 +2378,128 @@ img {
   color: var(--text-secondary);
 }
 
+.profile-stats {
+  display: flex;
+  gap: var(--space-md);
+  margin-top: var(--space-md);
+  flex-wrap: wrap;
+}
+
+.profile-stat {
+  min-width: 6rem;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+}
+
+.profile-stat-value {
+  display: block;
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.profile-stat-label {
+  display: block;
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  margin-top: 0.125rem;
+}
+
+.profile-stat-link {
+  text-decoration: none;
+  transition: var(--transition);
+}
+
+.profile-stat-link:hover {
+  border-color: var(--accent-primary);
+  background: var(--surface-hover, var(--surface-elevated));
+}
+
+.profile-stat-link:hover .profile-stat-value {
+  color: var(--accent-primary);
+}
+
+/* Follow list page */
+.follow-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.follow-list-item + .follow-list-item {
+  border-top: 1px solid var(--border);
+}
+
+.follow-list-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md) 0;
+  text-decoration: none;
+  color: var(--text-primary);
+  transition: var(--transition);
+}
+
+.follow-list-link:hover {
+  color: var(--accent-primary);
+}
+
+.follow-list-avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent-primary), var(--accent-hover));
+  color: var(--primary-foreground);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.follow-list-avatar-img {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.follow-list-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.follow-list-name {
+  display: block;
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+}
+
+.follow-list-bio {
+  display: block;
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.follow-list-chevron {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.empty-state {
+  color: var(--text-tertiary);
+  font-size: var(--font-size-sm);
+  padding: var(--space-xl) 0;
+  text-align: center;
+}
+
 .profile-actions {
   display: flex;
   gap: var(--space-sm);
