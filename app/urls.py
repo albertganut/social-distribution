@@ -36,9 +36,19 @@ urlpatterns = [
     
     # GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments', api_views.get_entry_comments, name='entry_comments'),
-    
+    # GET /api/authors/.../entries/.../likes (entry likes)
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/likes', api_views.get_entry_likes, name='entry_likes'),
+    # GET /api/authors/.../entries/.../comments/{COMMENT_FQID}/likes (must be before single comment)
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/<path:comment_fqid_encoded>/likes', api_views.get_comment_likes, name='comment_likes'),
+    # GET /api/authors/.../entries/.../comments/{COMMENT_FQID}
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/<path:comment_fqid_encoded>', api_views.get_single_comment, name='single_comment'),
     # GET /api/entries/{ENTRY_FQID}/comments (FQID can contain slashes, so use re_path)
     re_path(r'^api/entries/(?P<entry_fqid_encoded>.+)/comments$', api_views.get_entry_comments_by_fqid, name='entry_comments_by_fqid'),
+    # GET /api/authors/{AUTHOR_SERIAL}/liked, GET .../liked/{LIKE_SERIAL}
+    path('api/authors/<uuid:author_serial>/liked', api_views.get_author_liked, name='author_liked'),
+    path('api/authors/<uuid:author_serial>/liked/<path:like_serial_encoded>', api_views.get_single_like, name='single_like'),
+    # POST /api/authors/{AUTHOR_SERIAL}/like - create a like (object = entry or comment FQID)
+    path('api/authors/<uuid:author_serial>/like', api_views.create_like, name='create_like'),
     
     # GET /api/stream
     path('api/stream', api_views.stream_api, name='stream_api'),
