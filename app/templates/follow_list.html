@@ -1,0 +1,90 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ list_type }} – {{ subject.display_name|default:subject.username }}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
+</head>
+<body>
+    <div class="dashboard-container">
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="sidebar-brand">
+                    <div class="sidebar-logo-text">
+                        <span class="sidebar-logo-primary">Social</span>
+                        <span class="sidebar-logo-secondary">Distribution</span>
+                    </div>
+                </div>
+            </div>
+            <nav class="sidebar-nav">
+                <div class="nav-section">
+                    <div class="nav-section-label">Main</div>
+                    <a href="{% url 'stream' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+                            </svg>
+                            <span class="nav-label">Stream</span>
+                        </div>
+                    </a>
+                </div>
+            </nav>
+        </aside>
+
+        <main class="main-content">
+            <div class="topbar">
+                <div class="topbar-left">
+                    <a href="{% url 'author_profile' subject.id %}" class="back-link">
+                        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+                        </svg>
+                        Back to Profile
+                    </a>
+                    <h1 class="topbar-title">{{ list_type }}</h1>
+                    <p class="topbar-subtitle">{{ subject.display_name|default:subject.username }}</p>
+                </div>
+            </div>
+
+            <div class="card fade-in">
+                <div class="card-header">
+                    <h2 class="card-title">{{ list_type }}</h2>
+                    <span class="card-count-badge">{{ authors|length }}</span>
+                </div>
+
+                {% if authors %}
+                <ul class="follow-list">
+                    {% for author in authors %}
+                    <li class="follow-list-item">
+                        <a href="{% url 'author_profile' author.id %}" class="follow-list-link">
+                            {% if author.profile_image %}
+                                <img src="{{ author.profile_image }}" alt="{{ author.display_name|default:author.username }}" class="follow-list-avatar-img">
+                            {% else %}
+                                <div class="follow-list-avatar">{{ author.display_name|default:author.username|first|upper }}</div>
+                            {% endif %}
+                            <div class="follow-list-info">
+                                <span class="follow-list-name">{{ author.display_name|default:author.username }}</span>
+                                {% if author.profile_description %}
+                                    <span class="follow-list-bio">{{ author.profile_description }}</span>
+                                {% endif %}
+                            </div>
+                            <svg class="follow-list-chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                            </svg>
+                        </a>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="empty-state">No {{ list_type|lower }} yet.</p>
+                {% endif %}
+            </div>
+        </main>
+    </div>
+</body>
+</html>
