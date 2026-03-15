@@ -132,13 +132,13 @@ def stream_view(request):
     return render(request, 'stream.html', {'entries': entries})
 
 def _get_entry_like_counts(request, entries):
-    """Build dict of entry uuid -> like count for display."""
+    """Build dict of entry uuid -> like count for display. Uses same FQID format as API."""
     if not entries:
         return {}
-    base = f"{request.scheme}://{request.get_host()}"
+    from app.api_views import get_entry_fqid
     fqid_to_uuid = {}
     for e in entries:
-        fqid = e.fqid or f"{base}/api/authors/{e.author.id}/entries/{e.uuid}"
+        fqid = get_entry_fqid(e, request)
         fqid_to_uuid[fqid] = str(e.uuid)
     from django.db.models import Count
     fqids = list(fqid_to_uuid.keys())
@@ -169,8 +169,9 @@ def entry_detail(request, pk):
     if entry.visibility == 'DELETED':
         return HttpResponseForbidden("Entry deleted")
 
+    from app.api_views import get_entry_fqid
     base = f"{request.scheme}://{request.get_host()}"
-    entry_fqid = entry.fqid or f"{base}/api/authors/{entry.author.id}/entries/{entry.uuid}"
+    entry_fqid = get_entry_fqid(entry, request)
     is_entry_owner = request.user.is_authenticated and getattr(request.user, 'author', None) and request.user.author.id == entry.author.id
     ctx = {
         'entry': entry,

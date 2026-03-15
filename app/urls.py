@@ -52,6 +52,8 @@ urlpatterns = [
     
     # GET /api/stream
     path('api/stream', api_views.stream_api, name='stream_api'),
+    # GET /api/entries/counts?uuids=... - batch like/comment counts for stream cards
+    path('api/entries/counts', api_views.get_entries_counts, name='entries_counts'),
     
 
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author

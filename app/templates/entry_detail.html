@@ -214,7 +214,7 @@
                 <form id="comment-form" class="comment-form">
                     {% csrf_token %}
                     <div class="form-group">
-                        <textarea name="comment_text" class="comment-input" rows="3" placeholder="Write a comment..." required></textarea>
+                        <textarea name="comment_text" class="comment-input" rows="3" placeholder="Write a comment..." required maxlength="2000"></textarea>
                     </div>
                     <button type="submit" class="btn btn-primary btn-sm">Post Comment</button>
                 </form>
