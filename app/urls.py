@@ -48,6 +48,8 @@ urlpatterns = [
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
 
     path("authors/<uuid:author_serial>/follow/", views.follow_author_view, name = "follow_author"),
+    path("authors/<uuid:author_serial>/followers/", views.author_followers_view, name="author_followers_view"),
+    path("authors/<uuid:author_serial>/following/", views.author_following_view, name="author_following_view"),
 
     # issue #38: approve or deny a pending follow request
     path("authors/<uuid:author_serial>/follow_requests/<uuid:request_id>/approve/", views.approve_follow_request_view, name="approve_follow_request"),
