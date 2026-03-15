@@ -214,6 +214,9 @@ def author_profile(request, author_serial):
     if not author.fqid or not author.host or not author.web:
         assign_author_urls(author, request)
 
+    followers_count = Follow.objects.filter(followee_fqid=author.fqid).count()
+    following_count = Follow.objects.filter(follower_fqid=author.fqid).count()
+
     is_following = False
     is_self = False
     has_pending_request = False  # has the logged-in user already sent a follow request?
@@ -258,8 +261,48 @@ def author_profile(request, author_serial):
         "is_following": is_following,
         "is_self": is_self,
         "has_pending_request": has_pending_request,
+        "followers_count": followers_count,
+        "following_count": following_count,
         "pending_requests": pending_requests,
     })
+
+def author_followers_view(request, author_serial):
+    author = get_object_or_404(Author, id=author_serial)
+    if not author.fqid:
+        assign_author_urls(author, request)
+
+    follow_rows = Follow.objects.filter(followee_fqid=author.fqid).select_related()
+    followers = []
+    for f in follow_rows:
+        local = Author.objects.filter(fqid=f.follower_fqid).first()
+        if local:
+            followers.append(local)
+
+    return render(request, "follow_list.html", {
+        "subject": author,
+        "list_type": "Followers",
+        "authors": followers,
+    })
+
+
+def author_following_view(request, author_serial):
+    author = get_object_or_404(Author, id=author_serial)
+    if not author.fqid:
+        assign_author_urls(author, request)
+
+    follow_rows = Follow.objects.filter(follower_fqid=author.fqid).select_related()
+    following = []
+    for f in follow_rows:
+        local = Author.objects.filter(fqid=f.followee_fqid).first()
+        if local:
+            following.append(local)
+
+    return render(request, "follow_list.html", {
+        "subject": author,
+        "list_type": "Following",
+        "authors": following,
+    })
+
 
 def signup_view(request):
     if request.method == 'POST':
