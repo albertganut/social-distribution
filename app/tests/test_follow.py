@@ -203,3 +203,41 @@ class FollowAPITest(TestCase):
         self.assertEqual(data["type"], "followers")
         follower_ids = [author["id"] for author in data["followers"]]
         self.assertIn(foreign_fqid, follower_ids)
+
+    # issue #39: authors know if they have follow requests
+    def test_pending_follow_requests_visible_on_own_profile(self):
+        """
+        test to verify that when author2 sends a follow request to author1, author1 can
+        see the pending request on their own profile page, including the requester's name
+        and approve/deny buttons.
+        """
+        FollowRequest.objects.create(requester=self.author2, target=self.author1)
+
+        self.client.login(username="user1", password="password")
+        response = self.client.get(f"/authors/{self.author1.id}/")
+        self.assertEqual(response.status_code, 200)
+
+        content = response.content.decode()
+        self.assertIn("Pending Follow Requests", content)
+        self.assertIn("wants to follow you", content)
+        self.assertIn("Approve", content)
+        self.assertIn("Deny", content)
+
+    def test_pending_follow_requests_not_visible_to_other_authors(self):
+        """
+        test to verify that pending follow requests for author1 are NOT shown when a
+        different logged-in author (author2) views author1's profile page.
+        """
+        user3 = User.objects.create_user(username="user3", password="password")
+        author3 = user3.author
+        author3.fqid = f"http://testserver/api/authors/{author3.id}"
+        author3.save()
+
+        FollowRequest.objects.create(requester=author3, target=self.author1)
+
+        self.client.login(username="user2", password="password")
+        response = self.client.get(f"/authors/{self.author1.id}/")
+        self.assertEqual(response.status_code, 200)
+
+        content = response.content.decode()
+        self.assertNotIn("Pending Follow Requests", content)
