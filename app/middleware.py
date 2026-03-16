@@ -1,44 +1,79 @@
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.http import JsonResponse
 from .models import Author
-'''
-This middle ware is used to force users to the login screen when they open the app, 
-and to redirect them to the stream page after they log in. It also redirects users to the 
-login page if they try to access any page that requires authentication without being logged in.
-'''
-EXEMPT_URLS = ['/login/', 
-            '/logout/', 
-            '/admin/',
-            '/signup/',
-            '/api/',
-            '/media/',
-            '/static/',
-            '/public/']  # URLs accessible without authentication
+
+"""
+Middleware: require login for non-exempt paths; require admin-approved author
+for full access. Unapproved users can only access pending-approval and logout.
+API requests from unapproved users receive 403 JSON.
+"""
+# Paths any user can access (unauthenticated or authenticated)
+EXEMPT_URL_PREFIXES = [
+    "/login/",
+    "/logout/",
+    "/signup/",
+    "/pending-approval/",
+    "/admin/",
+    "/api/",
+    "/media/",
+    "/static/",
+    "/public/",
+]
+# Paths unapproved users may access (in addition to login/signup/logout via exempt)
+PENDING_APPROVAL_ALLOWED = ["/pending-approval/", "/logout/"]
+
+
+def _path_starts_with(path, prefixes):
+    return any(path.startswith(p) for p in prefixes)
+
 
 class LoginRequiredMiddleware:
-    '''
-    Middleware that requires a user to be authenticated to view any page other than the login page.
-    '''
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
         path = request.path_info
 
-        # allow access to exempt URLs without authentication
-        if any(path.startswith(url) for url in EXEMPT_URLS):
-            return self.get_response(request)
-
-        # Allow access to image files (legacy route - will be removed)
+        # Legacy image route
         if path.startswith("/entry/") and path.endswith("/image/"):
             return self.get_response(request)
 
-        # if the user is not authenticated, redirect to login page
+        # Unauthenticated: allow exempt paths only
         if not request.user.is_authenticated:
-            return redirect(reverse('login'))
-        
-        # If user has no author profile, redirect to edit profile page to create one
-        if not hasattr(request.user, 'author'):
-            Author.objects.create(user=request.user, username=request.user.username)
-            return redirect(reverse('edit_profile_view', args=[request.user.author.id]))
+            if _path_starts_with(path, EXEMPT_URL_PREFIXES):
+                return self.get_response(request)
+            return redirect(reverse("login"))
+
+        # Authenticated: ensure user has an Author
+        if not hasattr(request.user, "author"):
+            is_approved = getattr(request.user, "is_staff", False) or getattr(
+                request.user, "is_superuser", False
+            )
+            Author.objects.create(
+                user=request.user,
+                username=request.user.username,
+                is_approved=is_approved,
+            )
+            return redirect(reverse("edit_profile_view", args=[request.user.author.id]))
+
+        # Staff/superuser are always treated as approved (e.g. admin-created users)
+        if (getattr(request.user, "is_staff", False) or getattr(request.user, "is_superuser", False)) and not request.user.author.is_approved:
+            request.user.author.is_approved = True
+            request.user.author.save(update_fields=["is_approved"])
+
+        # Unapproved: only allow pending-approval and logout; block API with 403
+        if not request.user.author.is_approved:
+            if _path_starts_with(path, PENDING_APPROVAL_ALLOWED):
+                return self.get_response(request)
+            if path.startswith("/api/"):
+                return JsonResponse(
+                    {
+                        "error": "Account pending approval",
+                        "detail": "Your account must be approved by a node administrator before using the API.",
+                    },
+                    status=403,
+                )
+            return redirect(reverse("pending_approval"))
+
         return self.get_response(request)

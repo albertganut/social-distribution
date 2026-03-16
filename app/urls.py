@@ -5,6 +5,7 @@ from . import api_views
 urlpatterns = [
     # For signing up new users
     path("signup/", views.signup_view, name="signup"),
+    path("pending-approval/", views.pending_approval_view, name="pending_approval"),
 
     #story #28: home stream
     path('', views.stream_view, name='stream'),
