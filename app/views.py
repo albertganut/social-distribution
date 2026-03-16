@@ -185,7 +185,7 @@ def entry_detail(request, pk):
         'request_scheme': getattr(request, 'scheme', 'https' if request.is_secure() else 'http'),
     }
 
-    if entry.visibility == 'PUBLIC':
+    if entry.visibility == 'PUBLIC' or entry.visibility == "UNLISTED":
         return render(request, 'entry_detail.html', ctx)
 
     if not request.user.is_authenticated:
@@ -210,10 +210,14 @@ def entry_detail(request, pk):
 
     friends = following.intersection(followers)
 
-    if entry.visibility == 'UNLISTED':
-        if owner.fqid in following or owner.fqid in friends:
-            return render(request, 'entry_detail.html', ctx)
-        return HttpResponseForbidden("Unlisted entry")
+# Unlisted Entry
+# - Anyone can access it by URL.
+
+#    if entry.visibility == 'UNLISTED':
+#        if owner.fqid in following or owner.fqid in friends:
+#            return render(request, 'entry_detail.html', ctx)
+#        return HttpResponseForbidden("Unlisted entry")
+
 
     if entry.visibility == 'FRIENDS':
         if owner.fqid in friends:
