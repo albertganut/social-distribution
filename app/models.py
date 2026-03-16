@@ -19,7 +19,8 @@ class Author(models.Model):
     display_name = models.CharField(max_length = 100, null = True, blank = True) # starts blank and gets filled in if the Author adds anything
     profile_image = models.URLField(max_length = 500, blank = True, null = True) # stores the Author's HTML profile URL 
     profile_description = models.CharField(max_length = 300, blank = True, null = True) # starts blank and gets filled in if the Author edits their profile
-
+    # Node admin approval: new signups are pending until an admin approves (prevents spambots/unwanted users)
+    is_approved = models.BooleanField(default=False, help_text="If False, user cannot use the node until an admin approves.")
 
     def save(self, *args, **kwargs):
         if not self.fqid and self.host:

@@ -13,7 +13,21 @@ class EntryAdmin(admin.ModelAdmin):
     inlines = [EntryImageInline]
 
 
-admin.site.register(Author)
+@admin.register(Author)
+class AuthorAdmin(admin.ModelAdmin):
+    list_display = ("username", "display_name", "is_approved", "host", "user")
+    list_filter = ("is_approved",)
+    list_editable = ("is_approved",)
+    search_fields = ("username", "display_name", "user__email")
+
+    @admin.action(description="Approve selected authors")
+    def approve_authors(self, request, queryset):
+        updated = queryset.update(is_approved=True)
+        self.message_user(request, f"{updated} author(s) approved.")
+
+    actions = [approve_authors]
+
+
 admin.site.register(Follow)
 admin.site.register(Comment)
 

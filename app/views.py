@@ -343,17 +343,33 @@ def author_following_view(request, author_serial):
 
 
 def signup_view(request):
-    if request.method == 'POST':
+    """Create account; new users are pending admin approval and redirected to pending page."""
+    if request.user.is_authenticated:
+        author = getattr(request.user, "author", None)
+        if author and author.is_approved:
+            return redirect("stream")
+        if author and not author.is_approved:
+            return redirect("pending_approval")
+    if request.method == "POST":
         form = UserCreationForm(request.POST)
         if form.is_valid():
             user = form.save()
+            # Author created by post_save signal with is_approved=False
             login(request, user)
-
-            author = Author.objects.get(user=user, username=user.username)
-            return redirect("edit_profile_view", pk=author.id)
+            return redirect("pending_approval")
     else:
         form = UserCreationForm()
-    return render(request, 'signup.html', {'form': form})
+    return render(request, "signup.html", {"form": form})
+
+
+def pending_approval_view(request):
+    """Shown to authenticated users whose account is pending admin approval."""
+    if not request.user.is_authenticated:
+        return redirect("login")
+    author = getattr(request.user, "author", None)
+    if author and author.is_approved:
+        return redirect("stream")
+    return render(request, "pending_approval.html")
 
 # story #7: authors can edit their profile
 @login_required

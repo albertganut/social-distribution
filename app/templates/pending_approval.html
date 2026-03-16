@@ -1,0 +1,51 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pending approval - Social Distribution</title>
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
+</head>
+<body class="auth-page">
+    <div class="auth-container">
+        <button class="auth-theme-toggle theme-toggle" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
+            <span class="theme-toggle-icon"></span>
+        </button>
+        <div class="auth-card">
+            <div class="auth-header">
+                <div class="auth-logo">
+                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="32" height="32" rx="8" fill="url(#gradient)"/>
+                        <defs>
+                            <linearGradient id="gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                                <stop stop-color="#4f46e5"/>
+                                <stop offset="1" stop-color="#6366f1"/>
+                            </linearGradient>
+                        </defs>
+                        <path d="M16 10L20 14L16 18M12 14H20" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <h1 class="auth-title">Account pending approval</h1>
+                </div>
+                <p class="auth-subtitle">Your account has been created and is waiting for approval by a node administrator.</p>
+            </div>
+
+            <div class="auth-form" style="margin-top: var(--space-lg);">
+                <p style="margin-bottom: var(--space-lg); color: var(--text-secondary);">
+                    You will be able to use this node once an admin approves your account. You can try logging in again later.
+                </p>
+                <a href="{% url 'logout' %}" class="btn btn-secondary btn-block btn-lg">
+                    <span>Sign out</span>
+                </a>
+            </div>
+        </div>
+
+        <div class="auth-background">
+            <div class="auth-background-pattern"></div>
+        </div>
+    </div>
+
+    <script src="{% static 'js/theme.js' %}"></script>
+</body>
+</html>
