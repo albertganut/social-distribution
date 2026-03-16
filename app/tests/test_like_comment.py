@@ -175,6 +175,72 @@ class LikesAPITestCase(TestCase):
         self.assertEqual(len(data["src"]), 1)
 
 
+class LikesVisibilityAPITestCase(TestCase):
+    """Tests that entry likes follow entry visibility access rules."""
+
+    def setUp(self):
+        self.client = APIClient()
+
+        self.owner_user = User.objects.create_user(username="owner", password="pass")
+        self.owner = self.owner_user.author
+        self.owner.fqid = f"http://testserver/api/authors/{self.owner.id}"
+        self.owner.save()
+
+        self.stranger_user = User.objects.create_user(username="stranger_like", password="pass")
+        self.stranger = self.stranger_user.author
+        self.stranger.fqid = f"http://testserver/api/authors/{self.stranger.id}"
+        self.stranger.save()
+
+        self.friend_user = User.objects.create_user(username="friend_like", password="pass")
+        self.friend = self.friend_user.author
+        self.friend.fqid = f"http://testserver/api/authors/{self.friend.id}"
+        self.friend.save()
+
+        self.public_entry = Entry.objects.create(
+            uuid=uuid.uuid4(),
+            author=self.owner,
+            title="Public Entry",
+            visibility="PUBLIC",
+            content="public",
+        )
+        self.friends_entry = Entry.objects.create(
+            uuid=uuid.uuid4(),
+            author=self.owner,
+            title="Friends Entry",
+            visibility="FRIENDS",
+            content="friends",
+        )
+
+        self.public_entry_fqid = f"http://testserver/api/authors/{self.owner.id}/entries/{self.public_entry.uuid}"
+        self.friends_entry_fqid = f"http://testserver/api/authors/{self.owner.id}/entries/{self.friends_entry.uuid}"
+
+    def test_like_public_entry_as_stranger_allowed(self):
+        self.client.force_authenticate(user=self.stranger_user)
+        url = f"/api/authors/{self.stranger.id}/like"
+        response = self.client.post(url, {"object": self.public_entry_fqid}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Like.objects.filter(object=self.public_entry_fqid).count(), 1)
+
+    def test_like_friends_entry_as_stranger_forbidden(self):
+        # stranger is not a friend of owner
+        self.client.force_authenticate(user=self.stranger_user)
+        url = f"/api/authors/{self.stranger.id}/like"
+        response = self.client.post(url, {"object": self.friends_entry_fqid}, format="json")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Like.objects.filter(object=self.friends_entry_fqid).count(), 0)
+
+    def test_like_friends_entry_as_friend_allowed(self):
+        # make them friends with mutual follow
+        Follow.objects.create(follower_fqid=self.owner.fqid, followee_fqid=self.friend.fqid)
+        Follow.objects.create(follower_fqid=self.friend.fqid, followee_fqid=self.owner.fqid)
+
+        self.client.force_authenticate(user=self.friend_user)
+        url = f"/api/authors/{self.friend.id}/like"
+        response = self.client.post(url, {"object": self.friends_entry_fqid}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Like.objects.filter(object=self.friends_entry_fqid).count(), 1)
+
+
 class EntryCountsAPITestCase(TestCase):
     """Tests for batch entry counts API."""
 

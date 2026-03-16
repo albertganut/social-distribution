@@ -590,6 +590,15 @@ def create_like(request, author_serial):
             except (ValueError, TypeError):
                 entry = Entry.objects.filter(fqid=object_fqid).first()
             if entry:
+                # only allow likes on entries the requester can access
+                if entry.visibility == "DELETED":
+                    return JsonResponse({"error": "Object not found"}, status=404)
+                if entry.visibility == "FRIENDS":
+                    entry_author_fqid = entry.author.fqid or get_author_fqid(entry.author, request)
+                    requester_fqid = author.fqid or get_author_fqid(author, request)
+                    if entry.author.id != author.id and not are_friends(entry_author_fqid, requester_fqid):
+                        return JsonResponse({"error": "Forbidden"}, status=403)
+
                 target_author = entry.author
                 if is_local_url(get_author_fqid(target_author, request), request):
                     handle_inbox_like(target_author, like_obj, request)
