@@ -6,7 +6,9 @@ from .models import Author
 @receiver(post_save, sender=User)
 def create_author_for_user(sender, instance, created, **kwargs):
     if created:
+        is_approved = bool(getattr(instance, "is_staff", False) or getattr(instance, "is_superuser", False))
         Author.objects.create(
             user=instance,
-            username=instance.username
+            username=instance.username,
+            is_approved=is_approved,
         )

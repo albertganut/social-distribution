@@ -35,9 +35,12 @@
                 <p style="margin-bottom: var(--space-lg); color: var(--text-secondary);">
                     You will be able to use this node once an admin approves your account. You can try logging in again later.
                 </p>
-                <a href="{% url 'logout' %}" class="btn btn-secondary btn-block btn-lg">
-                    <span>Sign out</span>
-                </a>
+                <form method="post" action="{% url 'logout' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-secondary btn-block btn-lg">
+                        <span>Sign out</span>
+                    </button>
+                </form>
             </div>
         </div>
 

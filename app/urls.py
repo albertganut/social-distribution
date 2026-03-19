@@ -68,6 +68,18 @@ urlpatterns = [
     path("authors/<uuid:author_serial>/follow_requests/<uuid:request_id>/approve/", views.approve_follow_request_view, name="approve_follow_request"),
     path("authors/<uuid:author_serial>/follow_requests/<uuid:request_id>/deny/", views.deny_follow_request_view, name="deny_follow_request"),
 
+    # Admin signup approvals (approve/deny new local users)
+    path(
+        "authors/<uuid:author_serial>/signup_requests/<uuid:pending_author_id>/approve/",
+        views.approve_signup_request_view,
+        name="approve_signup_request",
+    ),
+    path(
+        "authors/<uuid:author_serial>/signup_requests/<uuid:pending_author_id>/deny/",
+        views.deny_signup_request_view,
+        name="deny_signup_request",
+    ),
+
 ###
 ### API VIEWS (in order on canvas) https://uofa-cmput404.github.io/general/project.html#api-endpoints
 ###

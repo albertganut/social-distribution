@@ -189,6 +189,31 @@
                     </form>
                 </div>
 
+                {% if user.is_staff or user.is_superuser %}
+                {% if pending_signup_requests %}
+                <div class="follow-requests-section" style="margin-top: var(--space-lg);">
+                    <h3 class="follow-requests-title">Pending Signup Requests</h3>
+                    {% for pending_author in pending_signup_requests %}
+                    <div class="follow-request">
+                        <div class="follow-request-info">
+                            <strong>{{ pending_author.username }}</strong> is requesting access.
+                        </div>
+                        <div class="follow-request-actions">
+                            <form method="post" action="{% url 'approve_signup_request' author.id pending_author.id %}">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-primary btn-sm">Approve</button>
+                            </form>
+                            <form method="post" action="{% url 'deny_signup_request' author.id pending_author.id %}">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-secondary btn-sm">Deny</button>
+                            </form>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% endif %}
+
                 {% if pending_requests %}
                 <div class="follow-requests-section">
                     <h3 class="follow-requests-title">Pending Follow Requests</h3>
