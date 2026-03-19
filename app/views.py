@@ -2,11 +2,12 @@ import base64
 import threading
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
-from django.contrib.auth import login, authenticate
+from django.contrib.auth import login, authenticate, logout
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
 from django.views.decorators.http import require_POST
+from django.db import transaction
 from .models import Entry, Author, EntryImage, Follow, FollowRequest, Like
 from .forms import EntryForm, AuthorProfileForm
 
@@ -259,6 +260,7 @@ def author_profile(request, author_serial):
     is_self = False
     has_pending_request = False  # has the logged-in user already sent a follow request?
     pending_requests = []         # follow requests waiting for this author to approve/deny
+    pending_signup_requests = []  # admin-only: local authors awaiting approval
 
     if request.user.is_authenticated:
         try:
@@ -279,6 +281,15 @@ def author_profile(request, author_serial):
             # if viewing your own profile, show who wants to follow you
             if is_self:
                 pending_requests = FollowRequest.objects.filter(target=author)
+                # If node admin, show pending signup approvals
+                if request.user.is_staff or request.user.is_superuser:
+                    pending_signup_requests = Author.objects.select_related("user").filter(
+                        is_approved=False,
+                        user__isnull=False,
+                        user__is_staff=False,
+                        user__is_superuser=False,
+                    ).exclude(id=current_author.id)
+                    pending_signup_requests = pending_signup_requests.order_by("username")
         except Author.DoesNotExist:
             pass
 
@@ -302,7 +313,76 @@ def author_profile(request, author_serial):
         "followers_count": followers_count,
         "following_count": following_count,
         "pending_requests": pending_requests,
+        "pending_signup_requests": pending_signup_requests,
     })
+
+
+@login_required
+@require_POST
+def approve_signup_request_view(request, author_serial, pending_author_id):
+    """
+    Node admin approves a pending local signup (Author.is_approved=False).
+    Only staff/superuser can approve, and only from their own profile page.
+    """
+    if not (request.user.is_staff or request.user.is_superuser):
+        return HttpResponseForbidden("Only a node admin can approve signups.")
+    if str(getattr(request.user, "author", None).id) != str(author_serial):
+        return HttpResponseForbidden("You can only approve signups from your own profile.")
+
+    pending_author = get_object_or_404(Author, id=pending_author_id)
+    if (
+        pending_author.is_approved
+        or not pending_author.user
+        or pending_author.user.is_staff
+        or pending_author.user.is_superuser
+    ):
+        return HttpResponseForbidden("Not a pending regular local user.")
+
+    with transaction.atomic():
+        # Re-check under lock-ish conditions (best-effort in SQLite)
+        pending_author.refresh_from_db()
+        if pending_author.is_approved:
+            return HttpResponseForbidden("User is already approved.")
+        pending_author.is_approved = True
+        pending_author.save(update_fields=["is_approved"])
+    return redirect("author_profile", author_serial=author_serial)
+
+
+@login_required
+@require_POST
+def deny_signup_request_view(request, author_serial, pending_author_id):
+    """
+    Node admin denies a pending local signup.
+    Denial removes the local account (deletes User, cascades Author).
+    """
+    if not (request.user.is_staff or request.user.is_superuser):
+        return HttpResponseForbidden("Only a node admin can deny signups.")
+    if str(getattr(request.user, "author", None).id) != str(author_serial):
+        return HttpResponseForbidden("You can only deny signups from your own profile.")
+
+    pending_author = get_object_or_404(Author, id=pending_author_id)
+    if (
+        pending_author.is_approved
+        or not pending_author.user
+        or pending_author.user.is_staff
+        or pending_author.user.is_superuser
+    ):
+        return HttpResponseForbidden("Not a pending regular local user.")
+
+    with transaction.atomic():
+        # Refresh + verify still pending
+        pending_author.refresh_from_db()
+        if pending_author.is_approved:
+            return HttpResponseForbidden("Cannot deny an already-approved user.")
+
+        # Delete the Django user if present; Author will cascade-delete via OneToOne.
+        # If somehow there's no User, delete the Author record directly.
+        user = pending_author.user
+        if user:
+            user.delete()
+        else:
+            pending_author.delete()
+    return redirect("author_profile", author_serial=author_serial)
 
 def author_followers_view(request, author_serial):
     author = get_object_or_404(Author, id=author_serial)
@@ -367,8 +447,19 @@ def pending_approval_view(request):
     if not request.user.is_authenticated:
         return redirect("login")
     author = getattr(request.user, "author", None)
+    # If the user is a Django admin (staff/superuser), do not show the pending page.
+    # Mark their Author approved (if necessary), log them out, and send them to login.
+    # This matches the expected behavior when creating new admins and avoids confusion.
+    if author and (request.user.is_staff or request.user.is_superuser):
+        if not author.is_approved:
+            author.is_approved = True
+            author.save(update_fields=["is_approved"])
+        logout(request)
+        return redirect("login")
+
     if author and author.is_approved:
         return redirect("stream")
+
     return render(request, "pending_approval.html")
 
 # story #7: authors can edit their profile
