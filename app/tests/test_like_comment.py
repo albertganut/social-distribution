@@ -18,11 +18,13 @@ class CommentsAPITestCase(TestCase):
         self.user = User.objects.create_user(username="commenter", password="pass")
         self.author = self.user.author
         self.author.fqid = f"http://testserver/api/authors/{self.author.id}"
+        self.author.is_approved = True
         self.author.save()
 
         self.other_user = User.objects.create_user(username="other", password="pass")
         self.other_author = self.other_user.author
         self.other_author.fqid = f"http://testserver/api/authors/{self.other_author.id}"
+        self.other_author.is_approved = True
         self.other_author.save()
 
         self.entry = Entry.objects.create(
@@ -101,6 +103,7 @@ class LikesAPITestCase(TestCase):
         self.user = User.objects.create_user(username="liker", password="pass")
         self.author = self.user.author
         self.author.fqid = f"http://testserver/api/authors/{self.author.id}"
+        self.author.is_approved = True
         self.author.save()
 
         self.entry = Entry.objects.create(
@@ -184,16 +187,19 @@ class LikesVisibilityAPITestCase(TestCase):
         self.owner_user = User.objects.create_user(username="owner", password="pass")
         self.owner = self.owner_user.author
         self.owner.fqid = f"http://testserver/api/authors/{self.owner.id}"
+        self.owner.is_approved = True
         self.owner.save()
 
         self.stranger_user = User.objects.create_user(username="stranger_like", password="pass")
         self.stranger = self.stranger_user.author
         self.stranger.fqid = f"http://testserver/api/authors/{self.stranger.id}"
+        self.stranger.is_approved = True
         self.stranger.save()
 
         self.friend_user = User.objects.create_user(username="friend_like", password="pass")
         self.friend = self.friend_user.author
         self.friend.fqid = f"http://testserver/api/authors/{self.friend.id}"
+        self.friend.is_approved = True
         self.friend.save()
 
         self.public_entry = Entry.objects.create(
@@ -249,6 +255,7 @@ class EntryCountsAPITestCase(TestCase):
         self.user = User.objects.create_user(username="user", password="pass")
         self.author = self.user.author
         self.author.fqid = f"http://testserver/api/authors/{self.author.id}"
+        self.author.is_approved = True
         self.author.save()
 
         self.entry1 = Entry.objects.create(
@@ -327,11 +334,13 @@ class CommentDeleteAPITestCase(TestCase):
         self.owner = User.objects.create_user(username="owner", password="pass")
         self.owner_author = self.owner.author
         self.owner_author.fqid = f"http://testserver/api/authors/{self.owner_author.id}"
+        self.owner_author.is_approved = True
         self.owner_author.save()
 
         self.commenter = User.objects.create_user(username="commenter", password="pass")
         self.commenter_author = self.commenter.author
         self.commenter_author.fqid = f"http://testserver/api/authors/{self.commenter_author.id}"
+        self.commenter_author.is_approved = True
         self.commenter_author.save()
 
         self.entry = Entry.objects.create(

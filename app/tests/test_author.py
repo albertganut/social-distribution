@@ -25,6 +25,7 @@ class AuthorsAPITest(TestCase):
             user.author.display_name = f"Author {i}"
             user.author.github = f"http://github.com/user{i}"
             user.author.profile_image = "https://example.com/img.png"
+            user.author.is_approved = True
             user.author.save()
 
             if (i == 1):
@@ -76,10 +77,12 @@ class AuthorsAPITest(TestCase):
         self.assertEqual(author["profileImage"], "https://example.com/img.png")
 
     def test_get_authors_logged_in(self):
-        User.objects.create_user(
+        user = User.objects.create_user(
             username="loggedin",
             password="password"
         )
+        user.author.is_approved = True
+        user.author.save()
         self.client.login(username="loggedin", password="password")
 
         response = self.client.get("/api/authors/")

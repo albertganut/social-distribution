@@ -71,14 +71,50 @@
   // Attach toggle function to window for global access
   window.toggleTheme = toggleTheme;
 
-  // Mobile menu toggle
+  // Mobile menu toggle with overlay
   const initMobileMenu = () => {
     const toggle = document.querySelector('.mobile-menu-toggle');
     const sidebar = document.querySelector('.sidebar');
+    const container = document.querySelector('.dashboard-container');
     
     if (toggle && sidebar) {
+      let overlay = document.querySelector('.sidebar-overlay');
+      if (!overlay && container) {
+        overlay = document.createElement('div');
+        overlay.className = 'sidebar-overlay';
+        overlay.setAttribute('aria-hidden', 'true');
+        container.insertBefore(overlay, sidebar);
+      }
+      
+      const closeSidebar = () => {
+        sidebar.classList.remove('open');
+        if (overlay) overlay.classList.remove('visible');
+        document.body.style.overflow = '';
+      };
+      
+      const openSidebar = () => {
+        sidebar.classList.add('open');
+        if (overlay) overlay.classList.add('visible');
+        document.body.style.overflow = 'hidden';
+      };
+      
       toggle.addEventListener('click', () => {
-        sidebar.classList.toggle('open');
+        if (sidebar.classList.contains('open')) {
+          closeSidebar();
+        } else {
+          openSidebar();
+        }
+      });
+      
+      if (overlay) {
+        overlay.addEventListener('click', closeSidebar);
+      }
+      
+      // Close sidebar when resizing to desktop
+      window.addEventListener('resize', () => {
+        if (window.innerWidth > 768 && sidebar.classList.contains('open')) {
+          closeSidebar();
+        }
       });
     }
   };

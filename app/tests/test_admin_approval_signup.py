@@ -121,7 +121,8 @@ class MiddlewareUnapprovedUserTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_unapproved_can_access_logout(self):
-        response = self.client.get(reverse("logout"), follow=False)
+        # LogoutView requires POST; GET returns 405
+        response = self.client.post(reverse("logout"), follow=False)
         self.assertIn(response.status_code, (200, 302))
 
     def test_unapproved_api_returns_403_json(self):

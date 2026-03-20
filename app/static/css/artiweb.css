@@ -25,7 +25,7 @@ body.artiweb-admin {
 }
 
 /* ============================================
-   Login - Split layout with existing accent
+   Login - Split layout with image
    ============================================ */
 
 .artiweb-login {
@@ -38,6 +38,7 @@ body.artiweb-admin {
   flex: 1;
   position: relative;
   overflow: hidden;
+  min-height: 100vh;
 }
 
 .artiweb-login-image {
@@ -50,6 +51,7 @@ body.artiweb-admin {
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: opacity 0.4s ease;
 }
 
 .artiweb-login-right {
@@ -60,29 +62,28 @@ body.artiweb-admin {
   justify-content: center;
   padding: 3rem;
   background: var(--background);
+  transition: var(--theme-transition);
 }
 
 .artiweb-login-form-wrap {
   width: 100%;
   max-width: 380px;
+  animation: artiwebFormFadeIn 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.artiweb-login-form-wrap .auth-title {
-  font-family: var(--font-heading);
-  font-size: 1.75rem;
-  font-weight: 700;
-  color: var(--text-primary);
+@keyframes artiwebFormFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.artiweb-login-form-wrap .auth-subtitle {
-  color: var(--text-secondary);
-}
-
-/* Use existing theme for buttons, links, inputs - no overrides */
-.artiweb-login-form-wrap .input-wrapper:focus-within,
-.artiweb-login-form-wrap input:focus {
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px var(--accent-light);
+.artiweb-login-form-wrap .auth-header {
+  transition: var(--theme-transition);
 }
 
 .artiweb-login-theme {
@@ -101,22 +102,16 @@ body.artiweb-admin {
   cursor: pointer;
   color: #fff;
   padding: 0;
+  transition: background 0.2s ease, transform 0.2s ease;
 }
 
 .artiweb-login-theme:hover {
   background: rgba(0,0,0,0.5);
+  transform: scale(1.05);
 }
 
-.artiweb-login-form-wrap .auth-header {
-  text-align: left;
-  margin-bottom: 1.75rem;
-}
-
-.artiweb-login-form-wrap .auth-logo.artiweb-login-logo {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.75rem;
-  margin-bottom: 0.5rem;
+.artiweb-login-theme:active {
+  transform: scale(0.98);
 }
 
 .artiweb-login-page {
@@ -129,12 +124,22 @@ body.artiweb-admin {
   .artiweb-login {
     flex-direction: column;
   }
-  
   .artiweb-login-left {
     min-height: 240px;
   }
-  
   .artiweb-login-right {
     min-width: 100%;
+    min-height: auto;
+    padding: 2rem 1.5rem;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .artiweb-login-form-wrap {
+    animation: none;
+  }
+  .artiweb-login-image img {
+    transition: none;
+  }
+}
+

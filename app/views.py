@@ -4,6 +4,8 @@ from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
 from django.contrib.auth import login, authenticate, logout
 from django.contrib.auth.decorators import login_required
+from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
 from django.views.decorators.http import require_POST
@@ -56,8 +58,9 @@ def create_entry(request):
             try:
                 from app.federation import push_entry_to_remote_followers
                 push_entry_to_remote_followers(entry, request)
-            except Exception:
-                pass
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).exception("Federation push failed for entry %s: %s", entry.uuid, e)
             return redirect('stream')
     else:
         form = EntryForm()
@@ -476,24 +479,41 @@ def nodes_manage_view(request):
     nodes = Node.objects.all().order_by("host")
     form = NodeForm()
 
+    verify_message = None
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "add":
             form = NodeForm(request.POST)
             if form.is_valid():
                 try:
-                    form.save()
+                    node = form.save()
+                    ok, msg = form.verify_connection(
+                        node.host, node.username,
+                        form.cleaned_data.get("password", ""),
+                    )
+                    if ok:
+                        messages.success(request, f"Node added successfully. {msg}")
+                    else:
+                        messages.warning(
+                            request,
+                            f"Node saved but verification failed: {msg}. "
+                            "Check Remote Nodes and test the connection."
+                        )
                     return redirect("nodes_manage")
-                except Exception as e:
+                except ValidationError as e:
                     form.add_error(None, str(e))
+                except Exception as e:
+                    form.add_error(None, f"Could not save node: {str(e)[:200]}")
         elif action == "delete":
             node_id = request.POST.get("node_id")
             try:
                 node = Node.objects.get(pk=node_id)
                 node.delete()
+                messages.success(request, f"Removed node {node.host}")
                 return redirect("nodes_manage")
             except Node.DoesNotExist:
-                pass
+                messages.warning(request, "Node was already removed.")
+                return redirect("nodes_manage")
 
     return render(request, "nodes_manage.html", {"nodes": nodes, "form": form})
 
@@ -510,10 +530,21 @@ def node_edit_view(request, node_id):
         form = NodeForm(request.POST, instance=node)
         if form.is_valid():
             try:
-                form.save()
+                node = form.save()
+                pwd = form.cleaned_data.get("password")
+                if pwd:
+                    ok, msg = form.verify_connection(node.host, node.username, pwd)
+                    if ok:
+                        messages.success(request, f"Node updated. {msg}")
+                    else:
+                        messages.warning(request, f"Saved but verification failed: {msg}")
+                else:
+                    messages.success(request, "Node updated.")
                 return redirect("nodes_manage")
-            except Exception as e:
+            except ValidationError as e:
                 form.add_error(None, str(e))
+            except Exception as e:
+                form.add_error(None, f"Could not save: {str(e)[:200]}")
     else:
         form = NodeForm(instance=node)
 

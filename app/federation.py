@@ -2,15 +2,15 @@
 Federation helpers: push entries to remote followers, handle inbound entries.
 """
 import base64
-import uuid
-from datetime import datetime
+import logging
 from urllib.parse import urlparse
-from io import BytesIO
 
 import requests
 from django.utils import timezone
 
 from .models import Author, Entry, Node
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_host(url_or_fqid: str) -> str:
@@ -53,9 +53,11 @@ def post_to_remote_inbox(node: Node, inbox_url: str, payload: dict) -> bool:
     """
     POST payload to remote inbox with Basic Auth.
     Returns True if 200/201, False otherwise.
+    Logs failures for debugging.
     """
     password = node.get_password_for_outbound()
     if not password:
+        logger.warning("Node %s: no outbound password configured, skipping push", node.host)
         return False
     try:
         response = requests.post(
@@ -63,10 +65,24 @@ def post_to_remote_inbox(node: Node, inbox_url: str, payload: dict) -> bool:
             json=payload,
             headers={"Content-Type": "application/json"},
             auth=(node.username, password),
-            timeout=10,
+            timeout=15,
         )
-        return response.status_code in (200, 201)
-    except Exception:
+        if response.status_code in (200, 201):
+            return True
+        logger.warning(
+            "Node %s inbox push failed: %s %s - %s",
+            node.host, response.status_code, response.reason,
+            response.text[:200] if response.text else ""
+        )
+        return False
+    except requests.Timeout:
+        logger.warning("Node %s inbox push timeout for %s", node.host, inbox_url)
+        return False
+    except requests.RequestException as e:
+        logger.warning("Node %s inbox push error: %s", node.host, str(e))
+        return False
+    except Exception as e:
+        logger.exception("Node %s inbox push unexpected error: %s", node.host, str(e))
         return False
 
 
@@ -77,19 +93,12 @@ def push_entry_to_remote_followers(entry, request):
     """
     from .api_views import get_author_fqid, get_entry_fqid, serialize_entry
 
+    from .models import Follow
+
     author = entry.author
     author_fqid = author.fqid or get_author_fqid(author, request)
     base_url = request.scheme + "://" + request.get_host()
 
-    # Followers whose FQID is on a different host
-    followers = set()
-    for row in entry.author.followers.all():
-        fid = getattr(row, "follower_fqid", None) or (row if isinstance(row, str) else None)
-        if fid:
-            followers.add(fid)
-
-    # Follow model: followee_fqid=author, follower_fqid=the follower
-    from .models import Follow
     follower_fqids = set(
         Follow.objects.filter(followee_fqid=author_fqid).values_list("follower_fqid", flat=True)
     )
@@ -109,12 +118,13 @@ def push_entry_to_remote_followers(entry, request):
         author_id = fqid.rstrip("/").split("/")[-1]
         host_to_follower_ids[host].append((author_id, fqid))
 
-    entry_payload = serialize_entry(entry, request)
+    entry_payload = serialize_entry(entry, request, for_remote=True)
     entry_payload["type"] = "entry"
 
     for host, follower_list in host_to_follower_ids.items():
         node = get_node_for_host(host)
         if not node:
+            logger.debug("No Node configured for host %s, skipping %d follower(s)", host, len(follower_list))
             continue
         host_clean = host.rstrip("/")
         if not host_clean.startswith("http"):
