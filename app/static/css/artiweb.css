@@ -1,0 +1,140 @@
+/* ============================================
+   Artiweb Layout Integration
+   Uses existing UI colors (--accent-primary, --card, etc.)
+   ============================================ */
+
+/* Admin Dashboard - layout only, inherits theme colors */
+body.artiweb-admin {
+  font-family: var(--font-family);
+}
+
+.artiweb-admin .artiweb-sidebar {
+  /* No color overrides - uses stream.css theme */
+}
+
+.artiweb-admin .artiweb-stat-card:hover {
+  border-color: var(--accent-primary);
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.15);
+}
+
+.artiweb-admin .artiweb-stat-value,
+.artiweb-admin .artiweb-topbar .topbar-title,
+.artiweb-admin .card-title {
+  font-family: var(--font-heading);
+  font-weight: 700;
+}
+
+/* ============================================
+   Login - Split layout with existing accent
+   ============================================ */
+
+.artiweb-login {
+  min-height: 100vh;
+  display: flex;
+  font-family: var(--font-family);
+}
+
+.artiweb-login-left {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+
+.artiweb-login-image {
+  position: absolute;
+  inset: 0;
+}
+
+.artiweb-login-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.artiweb-login-right {
+  flex: 1;
+  min-width: 420px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3rem;
+  background: var(--background);
+}
+
+.artiweb-login-form-wrap {
+  width: 100%;
+  max-width: 380px;
+}
+
+.artiweb-login-form-wrap .auth-title {
+  font-family: var(--font-heading);
+  font-size: 1.75rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.artiweb-login-form-wrap .auth-subtitle {
+  color: var(--text-secondary);
+}
+
+/* Use existing theme for buttons, links, inputs - no overrides */
+.artiweb-login-form-wrap .input-wrapper:focus-within,
+.artiweb-login-form-wrap input:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.artiweb-login-theme {
+  position: absolute;
+  top: 1.5rem;
+  right: 1.5rem;
+  z-index: 10;
+  width: 2.5rem;
+  height: 2.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0,0,0,0.35);
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 10px;
+  cursor: pointer;
+  color: #fff;
+  padding: 0;
+}
+
+.artiweb-login-theme:hover {
+  background: rgba(0,0,0,0.5);
+}
+
+.artiweb-login-form-wrap .auth-header {
+  text-align: left;
+  margin-bottom: 1.75rem;
+}
+
+.artiweb-login-form-wrap .auth-logo.artiweb-login-logo {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.artiweb-login-page {
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+}
+
+@media (max-width: 1024px) {
+  .artiweb-login {
+    flex-direction: column;
+  }
+  
+  .artiweb-login-left {
+    min-height: 240px;
+  }
+  
+  .artiweb-login-right {
+    min-width: 100%;
+  }
+}

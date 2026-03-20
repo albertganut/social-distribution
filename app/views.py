@@ -8,8 +8,9 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseForbidden, HttpResponse
 from django.views.decorators.http import require_POST
 from django.db import transaction
-from .models import Entry, Author, EntryImage, Follow, FollowRequest, Like
-from .forms import EntryForm, AuthorProfileForm
+from django.db.models import Count, Max, Q
+from .models import Entry, Author, EntryImage, Follow, FollowRequest, Like, Comment, Node
+from .forms import EntryForm, AuthorProfileForm, NodeForm
 
 def is_follower(viewer, author):
     '''Helper function to check if the logged-in user is a follower of the given author.'''
@@ -51,6 +52,12 @@ def create_entry(request):
                 # Fallback: legacy image_upload + additional_images
                 for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
                     EntryImage.objects.create(entry=entry, image=f, order=idx)
+            # Push to remote followers (federation)
+            try:
+                from app.federation import push_entry_to_remote_followers
+                push_entry_to_remote_followers(entry, request)
+            except Exception:
+                pass
             return redirect('stream')
     else:
         form = EntryForm()
@@ -383,6 +390,135 @@ def deny_signup_request_view(request, author_serial, pending_author_id):
         else:
             pending_author.delete()
     return redirect("author_profile", author_serial=author_serial)
+
+
+@login_required
+def admin_dashboard_view(request):
+    """
+    Admin-only dashboard (BankDash-style) with global metrics and per-user metrics.
+    Access restricted to staff/superuser. Non-admins receive 403 Forbidden.
+    """
+    if not (request.user.is_staff or request.user.is_superuser):
+        return redirect("stream")
+
+    # Global metrics
+    all_authors = Author.objects.filter(user__isnull=False).exclude(
+        Q(user__is_staff=True) | Q(user__is_superuser=True)
+    )
+    total_users = all_authors.count()
+    pending_approvals = all_authors.filter(is_approved=False).count()
+    approved_users = all_authors.filter(is_approved=True).count()
+
+    total_posts = Entry.objects.exclude(visibility="DELETED").count()
+    total_comments = Comment.objects.count()
+    total_follows = Follow.objects.count()
+    total_likes = Like.objects.count()
+    total_follow_requests = FollowRequest.objects.count()
+
+    # Recent signups (last 7 days)
+    from django.utils import timezone
+    from datetime import timedelta
+    week_ago = timezone.now() - timedelta(days=7)
+    recent_signups = all_authors.filter(user__date_joined__gte=week_ago).count()
+
+    # Per-user metrics for non-admin users
+    user_metrics = []
+    for author in all_authors.select_related("user").order_by("-user__date_joined")[:100]:
+        u = author.user
+        if not u or u.is_staff or u.is_superuser:
+            continue
+
+        posts_count = Entry.objects.filter(author=author).exclude(visibility="DELETED").count()
+        comments_by_count = Comment.objects.filter(author_id=author.id).count()
+        comments_on_count = Comment.objects.filter(entry_local__author=author).count()
+        followers_count = Follow.objects.filter(followee_fqid=author.fqid).count() if author.fqid else 0
+        following_count = Follow.objects.filter(follower_fqid=author.fqid).count() if author.fqid else 0
+        likes_given = Like.objects.filter(author_id=author.id).count()
+        last_post = Entry.objects.filter(author=author).exclude(visibility="DELETED").aggregate(m=Max("published"))["m"]
+
+        user_metrics.append({
+            "author": author,
+            "user": u,
+            "posts_count": posts_count,
+            "comments_by_count": comments_by_count,
+            "comments_on_count": comments_on_count,
+            "followers_count": followers_count,
+            "following_count": following_count,
+            "likes_given": likes_given,
+            "last_post_date": last_post,
+            "signup_date": u.date_joined,
+            "is_approved": author.is_approved,
+        })
+
+    return render(request, "admin_dashboard.html", {
+        "total_users": total_users,
+        "pending_approvals": pending_approvals,
+        "approved_users": approved_users,
+        "total_posts": total_posts,
+        "total_comments": total_comments,
+        "total_follows": total_follows,
+        "total_likes": total_likes,
+        "total_follow_requests": total_follow_requests,
+        "recent_signups": recent_signups,
+        "user_metrics": user_metrics,
+    })
+
+
+@login_required
+def nodes_manage_view(request):
+    """
+    Node admin: manage remote node connections (URL, username, password).
+    Staff/superuser only.
+    """
+    if not (request.user.is_staff or request.user.is_superuser):
+        return redirect("stream")
+
+    nodes = Node.objects.all().order_by("host")
+    form = NodeForm()
+
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action == "add":
+            form = NodeForm(request.POST)
+            if form.is_valid():
+                try:
+                    form.save()
+                    return redirect("nodes_manage")
+                except Exception as e:
+                    form.add_error(None, str(e))
+        elif action == "delete":
+            node_id = request.POST.get("node_id")
+            try:
+                node = Node.objects.get(pk=node_id)
+                node.delete()
+                return redirect("nodes_manage")
+            except Node.DoesNotExist:
+                pass
+
+    return render(request, "nodes_manage.html", {"nodes": nodes, "form": form})
+
+
+@login_required
+def node_edit_view(request, node_id):
+    """Edit a remote node. Staff only."""
+    if not (request.user.is_staff or request.user.is_superuser):
+        return redirect("stream")
+
+    node = get_object_or_404(Node, pk=node_id)
+
+    if request.method == "POST":
+        form = NodeForm(request.POST, instance=node)
+        if form.is_valid():
+            try:
+                form.save()
+                return redirect("nodes_manage")
+            except Exception as e:
+                form.add_error(None, str(e))
+    else:
+        form = NodeForm(instance=node)
+
+    return render(request, "node_edit.html", {"form": form, "node": node})
+
 
 def author_followers_view(request, author_serial):
     author = get_object_or_404(Author, id=author_serial)

@@ -8,7 +8,7 @@
     <title>{{ author.display_name|default:author.username }} - Social Distribution</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
     <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
 </head>
@@ -69,6 +69,17 @@
                 {% if user.is_authenticated %}
                 <div class="nav-section">
                     <div class="nav-section-label">Account</div>
+                    {% if user.is_staff or user.is_superuser %}
+                    <a href="{% url 'admin_dashboard' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+                            </svg>
+                            <span class="nav-label">Admin</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                    {% endif %}
                     <a href="{% url 'author_profile' user.author.id %}" class="nav-item active">
                         <div class="nav-item-content">
                             <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">

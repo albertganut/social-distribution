@@ -6,6 +6,9 @@ urlpatterns = [
     # For signing up new users
     path("signup/", views.signup_view, name="signup"),
     path("pending-approval/", views.pending_approval_view, name="pending_approval"),
+    path("admin-dashboard/", views.admin_dashboard_view, name="admin_dashboard"),
+    path("admin/nodes/", views.nodes_manage_view, name="nodes_manage"),
+    path("admin/nodes/<int:node_id>/edit/", views.node_edit_view, name="node_edit"),
 
     #story #28: home stream
     path('', views.stream_view, name='stream'),

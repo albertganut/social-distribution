@@ -1,11 +1,9 @@
 /* ============================================
-   Social Distribution - iOS 18 UI Kit
-   Light: Original blue accent | Dark: Total white, no blue
-   Seamless theme transitions
+   Social Distribution - Relume-inspired Design System
+   Client-First variables | Clean typography | Seamless theme transitions
    ============================================ */
 
-/* iOS 18: SF Pro via system stack (SF Pro not on web) */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap');
 
 /* ========== Theme Transition (seamless) ========== */
 :root {
@@ -78,35 +76,43 @@
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1);
   --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1);
   
-  /* iOS 18 spacing (8pt grid) */
+  /* Relume/Client-First spacing (8pt grid) */
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 16px;
   --space-lg: 24px;
   --space-xl: 32px;
   --space-2xl: 48px;
+  --space-3xl: 64px;
+  --space-4xl: 96px;
   
-  /* iOS 18 corner radius (10pt, 13pt) */
+  /* Corner radius */
   --radius-sm: 6px;
-  --radius: 10px;
-  --radius-md: 10px;
-  --radius-lg: 13px;
-  --radius-xl: 16px;
+  --radius: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 24px;
   --radius-full: 9999px;
   
   --transition: all 0.2s cubic-bezier(0.25, 0.1, 0.25, 1);
   --transition-fast: all 0.15s cubic-bezier(0.25, 0.1, 0.25, 1);
   
-  /* iOS 18 Typography - SF Pro stack */
-  --font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Helvetica Neue', system-ui, sans-serif;
-  --font-heading: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', system-ui, sans-serif;
-  --font-size-xs: 0.6875rem;   /* 11pt */
-  --font-size-sm: 0.8125rem;   /* 13pt */
-  --font-size-base: 1rem;      /* 17pt */
-  --font-size-lg: 1.0625rem;   /* 17pt semibold */
-  --font-size-xl: 1.25rem;     /* 20pt */
-  --font-size-2xl: 1.5rem;     /* 24pt */
-  --font-size-3xl: 1.875rem;   /* 30pt */
+  /* Relume-style Typography */
+  --font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-heading: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-size-tiny: 0.75rem;     /* 12px */
+  --font-size-xs: 0.8125rem;     /* 13px */
+  --font-size-sm: 0.875rem;      /* 14px */
+  --font-size-base: 1rem;        /* 16px */
+  --font-size-lg: 1.125rem;      /* 18px */
+  --font-size-xl: 1.25rem;       /* 20px */
+  --font-size-2xl: 1.5rem;       /* 24px */
+  --font-size-3xl: 2rem;         /* 32px */
+  --font-size-display: 2.5rem;   /* 40px */
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.625;
   
   --sidebar-width: 280px;
   --header-height: 64px;
@@ -195,11 +201,12 @@ html {
 body {
   font-family: var(--font-family);
   font-size: var(--font-size-base);
-  line-height: 1.235; /* iOS standard */
+  line-height: var(--line-height-normal);
   color: var(--text-primary);
   background: var(--background);
   min-height: 100vh;
   transition: var(--theme-transition);
+  letter-spacing: -0.01em;
 }
 
 /* ========== Layout ========== */
@@ -240,6 +247,14 @@ body {
   align-items: center;
   gap: var(--space-md);
   width: 100%;
+}
+
+.sidebar-logo {
+  font-family: var(--font-heading);
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
 }
 
 .sidebar-logo-icon {
@@ -526,17 +541,17 @@ body {
 }
 
 .topbar-title {
-  font-size: 1.5rem;
+  font-size: var(--font-size-2xl);
   font-weight: 700;
   color: var(--text-primary);
   margin: 0;
-  line-height: 1.2;
-  letter-spacing: -0.03em;
+  line-height: var(--line-height-tight);
+  letter-spacing: -0.025em;
   font-family: var(--font-heading);
 }
 
 .topbar-subtitle {
-  font-size: 0.8125rem;
+  font-size: var(--font-size-sm);
   color: var(--text-tertiary);
   margin: 0;
   font-weight: 400;
@@ -766,20 +781,20 @@ body {
   color: #000000;
 }
 
-/* ========== Cards (iOS 18 style) ========== */
+/* ========== Cards (Relume-style) ========== */
 .card {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: var(--space-xl);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-sm);
   transition: var(--theme-transition);
   margin-bottom: var(--space-lg);
   color: var(--card-foreground);
 }
 
 .card:hover {
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow);
   border-color: var(--border-hover);
 }
 
@@ -1680,7 +1695,7 @@ form table select {
 }
 
 .entry-date {
-  font-size: 0.6875rem;
+  font-size: var(--font-size-tiny);
   color: rgba(235, 235, 245, 0.5);
 }
 
@@ -2159,6 +2174,8 @@ img {
   font-weight: 700;
   color: var(--text-primary);
   margin: 0;
+  letter-spacing: -0.02em;
+  line-height: var(--line-height-tight);
 }
 
 .auth-subtitle {
@@ -2217,16 +2234,18 @@ img {
   width: 100%;
   height: 100%;
   background-image: 
-    radial-gradient(circle at 20% 50%, rgba(79, 70, 229, 0.05) 0%, transparent 50%),
-    radial-gradient(circle at 80% 80%, rgba(99, 102, 241, 0.05) 0%, transparent 50%);
-  opacity: 0.5;
+    radial-gradient(ellipse 80% 50% at 20% 40%, rgba(79, 70, 229, 0.08) 0%, transparent 50%),
+    radial-gradient(ellipse 60% 40% at 80% 60%, rgba(99, 102, 241, 0.06) 0%, transparent 50%),
+    linear-gradient(180deg, transparent 0%, var(--background) 100%);
+  opacity: 1;
 }
 
 [data-theme="dark"] .auth-background-pattern {
   background-image: 
-    radial-gradient(circle at 20% 50%, rgba(255, 255, 255, 0.04) 0%, transparent 50%),
-    radial-gradient(circle at 80% 80%, rgba(255, 255, 255, 0.03) 0%, transparent 50%);
-  opacity: 0.6;
+    radial-gradient(ellipse 80% 50% at 20% 40%, rgba(99, 102, 241, 0.06) 0%, transparent 50%),
+    radial-gradient(ellipse 60% 40% at 80% 60%, rgba(79, 70, 229, 0.04) 0%, transparent 50%),
+    linear-gradient(180deg, transparent 0%, var(--background) 100%);
+  opacity: 1;
 }
 
 /* Alert/Notification - iOS 18 style */

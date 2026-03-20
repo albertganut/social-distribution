@@ -236,23 +236,18 @@ def is_local_url(url, request):
 
 
 def forward_to_inbox(comment_obj, target_author_fqid, request):
-    """Forward comment to remote author's inbox"""
+    """Forward comment to remote author's inbox using Node credentials."""
     try:
-        # Parse the target author FQID to get the node URL
+        from app.federation import get_node_for_host, post_to_remote_inbox
         parsed = urlparse(target_author_fqid)
-        node_base = f"{parsed.scheme}://{parsed.netloc}"
-        inbox_url = f"{node_base}/api/authors/{parsed.path.split('/')[-1]}/inbox"
-        
-        # Forward using HTTP Basic Auth
-        # TODO: Get credentials from settings or author model
-        response = requests.post(
-            inbox_url,
-            json=comment_obj,
-            headers={'Content-Type': 'application/json'},
-            # auth=('username', 'password')  # TODO: Implement proper auth
-            timeout=5
-        )
-        return response.status_code in [200, 201]
+        base = f"{parsed.scheme}://{parsed.netloc}"
+        node_base = f"{base}/api/"
+        node = get_node_for_host(node_base)
+        if not node:
+            return False
+        author_id = parsed.path.rstrip("/").split("/")[-1]
+        inbox_url = f"{base}/api/authors/{author_id}/inbox"
+        return post_to_remote_inbox(node, inbox_url, comment_obj)
     except Exception as e:
         print(f"Error forwarding comment to inbox: {e}")
         return False
@@ -474,6 +469,82 @@ def handle_inbox_comment(author, comment_obj, request):
         contentType=comment_obj.get("contentType", "text/plain"),
         published=published_dt
     )
+
+def handle_inbox_entry(recipient_author, entry_obj):
+    """
+    Store an incoming entry pushed from a remote node.
+    recipient_author: the local author whose inbox received it (a follower of the post author).
+    entry_obj: the entry payload {type, id, title, description, contentType, author, content, published, visibility}.
+    """
+    entry_fqid = entry_obj.get("id")
+    if not entry_fqid or Entry.objects.filter(fqid=entry_fqid).exists():
+        return
+
+    author_obj = entry_obj.get("author")
+    if not isinstance(author_obj, dict):
+        return
+    author_fqid = author_obj.get("id")
+    if not author_fqid:
+        return
+
+    def _host_from_fqid(fqid):
+        if "/authors/" in fqid:
+            return fqid.rsplit("/authors/", 1)[0] + "/"
+        return author_obj.get("host") or ""
+
+    remote_author, _ = Author.objects.get_or_create(
+        fqid=author_fqid,
+        defaults={
+            "username": author_obj.get("username") or author_obj.get("displayName") or f"remote-{author_fqid.split('/')[-1][:8]}",
+            "display_name": author_obj.get("displayName"),
+            "host": author_obj.get("host") or _host_from_fqid(author_fqid),
+            "profile_image": author_obj.get("profileImage"),
+            "web": author_obj.get("web"),
+            "github": author_obj.get("github"),
+        },
+    )
+
+    content = entry_obj.get("content", "")
+    content_type = entry_obj.get("contentType", "text/plain")
+    visibility = entry_obj.get("visibility", "PUBLIC")
+    if visibility == "DELETED":
+        return
+
+    published_str = entry_obj.get("published", "")
+    try:
+        if published_str and published_str.endswith("Z"):
+            published_str = published_str.replace("Z", "+00:00")
+        published_dt = datetime.fromisoformat(published_str) if published_str else timezone.now()
+        if published_dt.tzinfo is None:
+            published_dt = timezone.make_aware(published_dt)
+    except (ValueError, AttributeError):
+        published_dt = timezone.now()
+
+    image_file = None
+    if content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and content:
+        try:
+            raw = base64.b64decode(content)
+            ext = "png" if "png" in content_type else "jpg"
+            from django.core.files.base import ContentFile
+            image_file = ContentFile(raw, name=f"inbox_{entry_fqid.split('/')[-1]}.{ext}")
+        except Exception:
+            pass
+
+    entry = Entry(
+        uuid=uuid.uuid4(),
+        fqid=entry_fqid,
+        author=remote_author,
+        title=entry_obj.get("title", ""),
+        description=entry_obj.get("description", ""),
+        content=content if content_type not in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) else "",
+        content_type=content_type,
+        visibility=visibility,
+        published=published_dt,
+    )
+    if image_file:
+        entry.image_upload = image_file
+    entry.save()
+
 
 def handle_inbox_follow(author, follow_obj, request):
     """Handle incoming follow request in inbox"""
@@ -700,6 +771,7 @@ def inbox(request, author_serial):
             handle_inbox_like(author, data, request)
             return JsonResponse({"message": "Like received"}, status=200)
         elif item_type == "entry":
+            handle_inbox_entry(author, data)
             return JsonResponse({"message": "Entry received"}, status=200)
         elif item_type == "follow":
             handle_inbox_follow(author, data, request)
@@ -1619,4 +1691,19 @@ def author_entries(request, author_serial):
             content_type=data.get("contentType", "text/plain"),
             visibility=data.get("visibility", "PUBLIC"),
         )
+        # Handle image from base64 in content
+        if entry.content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and entry.content:
+            try:
+                raw = base64.b64decode(entry.content)
+                from django.core.files.base import ContentFile
+                ext = "png" if "png" in entry.content_type else "jpg"
+                entry.image_upload.save(f"api_{entry.uuid}.{ext}", ContentFile(raw), save=True)
+            except Exception:
+                pass
+        # Push to remote followers (federation)
+        try:
+            from app.federation import push_entry_to_remote_followers
+            push_entry_to_remote_followers(entry, request)
+        except Exception:
+            pass
         return JsonResponse(serialize_entry(entry, request), status=201)

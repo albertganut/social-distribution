@@ -4,108 +4,116 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign in to your account - Social Distribution</title>
+    <title>Sign in - Social Distribution</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <link rel="stylesheet" href="{% static 'css/artiweb.css' %}">
     <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
 </head>
-<body class="auth-page">
-    <div class="auth-container">
-        <button class="auth-theme-toggle theme-toggle" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
-            <span class="theme-toggle-icon"></span>
-        </button>
-        <div class="auth-card">
-            <div class="auth-header">
-                <div class="auth-logo">
-                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <rect width="32" height="32" rx="8" fill="url(#gradient)"/>
-                        <defs>
-                            <linearGradient id="gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-                                <stop stop-color="#4f46e5"/>
-                                <stop offset="1" stop-color="#6366f1"/>
-                            </linearGradient>
-                        </defs>
-                        <path d="M16 10L20 14L16 18M12 14H20" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                    <h1 class="auth-title">Social Distribution</h1>
-                </div>
-                <p class="auth-subtitle">Sign in to your account to continue</p>
+<body class="artiweb-login-page">
+    <div class="artiweb-login">
+        <div class="artiweb-login-left">
+            <button class="artiweb-login-theme theme-toggle" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">
+                <span class="theme-toggle-icon"></span>
+            </button>
+            <div class="artiweb-login-image" role="img" aria-label="Scenic landscape">
+                <img src="https://images.unsplash.com/photo-1501785888041-af3ef285b470?w=1200&q=80" alt="Scenic lake and mountains">
             </div>
-
-            <form method="post" class="auth-form">
-                {% csrf_token %}
-                
-                {% if form.non_field_errors %}
-                    <div class="alert alert-error">
-                        <svg class="alert-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                        </svg>
-                        <div>
-                            {% for error in form.non_field_errors %}
-                                <p>{{ error }}</p>
-                            {% endfor %}
-                        </div>
-                    </div>
-                {% endif %}
-
-                {% for field in form %}
-                <div class="form-group">
-                    <label class="form-label" for="{{ field.id_for_label }}">
-                        {{ field.label }}
-                        {% if field.field.required %}<span class="required">*</span>{% endif %}
-                    </label>
-                    <div class="input-wrapper">
-                        {% if field.name == 'username' %}
-                            <svg class="input-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
-                            </svg>
-                        {% elif field.name == 'password' %}
-                            <svg class="input-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
-                            </svg>
-                        {% endif %}
-                        {{ field }}
-                    </div>
-                    {% if field.errors %}
-                        <ul class="errorlist">
-                            {% for error in field.errors %}<li>{{ error }}</li>{% endfor %}
-                        </ul>
-                    {% endif %}
-                    {% if field.help_text %}
-                        <p class="form-help">{{ field.help_text }}</p>
-                    {% endif %}
-                </div>
-                {% endfor %}
-
-                <div class="form-options">
-                    <label class="checkbox-label">
-                        <input type="checkbox" name="remember" class="checkbox-input">
-                        <span>Remember me</span>
-                    </label>
-                    <a href="#" class="link-primary">Forgot password?</a>
-                </div>
-
-                <button type="submit" class="btn btn-primary btn-block btn-lg">
-                    <span>Sign in</span>
-                    <svg class="btn-icon-right" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path>
-                    </svg>
-                </button>
-
-                <div class="auth-divider">
-                    <span>or</span>
-                </div>
-
-                <div class="auth-footer">
-                    <p class="auth-footer-text">
-                        Don't have an account?
-                        <a href="{% url 'signup' %}" class="link-primary">Create account</a>
-                    </p>
-                </div>
-            </form>
         </div>
 
-        <div class="auth-background">
-            <div class="auth-background-pattern"></div>
+        <div class="artiweb-login-right">
+            <div class="artiweb-login-form-wrap">
+                <div class="auth-header">
+                    <div class="auth-logo artiweb-login-logo">
+                        <svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <rect width="36" height="36" rx="10" fill="url(#artiwebGrad)"/>
+                            <defs>
+                                <linearGradient id="artiwebGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                                    <stop stop-color="#4f46e5"/>
+                                    <stop offset="1" stop-color="#6366f1"/>
+                                </linearGradient>
+                            </defs>
+                            <path d="M18 11L22 15L18 19M14 15H22" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <h1 class="auth-title">Welcome back</h1>
+                    </div>
+                    <p class="auth-subtitle">Sign in to your account to continue</p>
+                </div>
+
+                <form method="post" class="auth-form">
+                    {% csrf_token %}
+
+                    {% if form.non_field_errors %}
+                        <div class="alert alert-error">
+                            <svg class="alert-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                            </svg>
+                            <div>
+                                {% for error in form.non_field_errors %}
+                                    <p>{{ error }}</p>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    {% endif %}
+
+                    {% for field in form %}
+                    <div class="form-group">
+                        <label class="form-label" for="{{ field.id_for_label }}">
+                            {{ field.label }}
+                            {% if field.field.required %}<span class="required">*</span>{% endif %}
+                        </label>
+                        <div class="input-wrapper">
+                            {% if field.name == 'username' %}
+                                <svg class="input-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
+                                </svg>
+                            {% elif field.name == 'password' %}
+                                <svg class="input-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+                                </svg>
+                            {% endif %}
+                            {{ field }}
+                        </div>
+                        {% if field.errors %}
+                            <ul class="errorlist">
+                                {% for error in field.errors %}<li>{{ error }}</li>{% endfor %}
+                            </ul>
+                        {% endif %}
+                        {% if field.help_text %}
+                            <p class="form-help">{{ field.help_text }}</p>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+
+                    <div class="form-options">
+                        <label class="checkbox-label">
+                            <input type="checkbox" name="remember" class="checkbox-input">
+                            <span>Remember me</span>
+                        </label>
+                        <a href="#" class="link-primary">Forgot password?</a>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary btn-block btn-lg">
+                        <span>Sign in</span>
+                        <svg class="btn-icon-right" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path>
+                        </svg>
+                    </button>
+
+                    <div class="auth-divider">
+                        <span>or</span>
+                    </div>
+
+                    <div class="auth-footer">
+                        <p class="auth-footer-text">
+                            Don't have an account?
+                            <a href="{% url 'signup' %}" class="link-primary">Create account</a>
+                        </p>
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
 

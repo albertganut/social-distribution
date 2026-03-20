@@ -1,0 +1,157 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Remote Nodes - Admin</title>
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <link rel="stylesheet" href="{% static 'css/admin_dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'css/artiweb.css' %}">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
+</head>
+<body class="artiweb-admin">
+    <div class="dashboard-container">
+        <aside class="sidebar artiweb-sidebar">
+            <div class="sidebar-header">
+                <div class="sidebar-brand">
+                    <div class="sidebar-logo-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect width="24" height="24" rx="6" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="24" y2="24"><stop stop-color="#4f46e5"/><stop offset="1" stop-color="#6366f1"/></linearGradient></defs><path d="M12 8L14 10L12 12M10 10H14" stroke="white" stroke-width="2" stroke-linecap="round"/></svg>
+                    </div>
+                    <div class="sidebar-logo-text">
+                        <span class="sidebar-logo-primary">Social</span>
+                        <span class="sidebar-logo-secondary">Distribution</span>
+                    </div>
+                </div>
+            </div>
+            <nav class="sidebar-nav">
+                <div class="nav-section">
+                    <div class="nav-section-label">Admin</div>
+                    <a href="{% url 'admin_dashboard' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+                            <span class="nav-label">Dashboard</span>
+                        </div>
+                    </a>
+                    <a href="{% url 'nodes_manage' %}" class="nav-item active">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/></svg>
+                            <span class="nav-label">Remote Nodes</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                </div>
+                <div class="nav-section">
+                    <div class="nav-section-label">Main</div>
+                    <a href="{% url 'stream' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                            <span class="nav-label">Stream</span>
+                        </div>
+                    </a>
+                    <a href="{% url 'author_profile' user.author.id %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>
+                            <span class="nav-label">My Profile</span>
+                        </div>
+                    </a>
+                </div>
+            </nav>
+            <div class="sidebar-footer">
+                <form action="{% url 'logout' %}" method="post" class="sidebar-logout">
+                    {% csrf_token %}
+                    <button type="submit" class="nav-item nav-item-danger">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+                            <span class="nav-label">Logout</span>
+                        </div>
+                    </button>
+                </form>
+            </div>
+        </aside>
+
+        <main class="main-content admin-dashboard-main artiweb-main">
+            <div class="topbar artiweb-topbar">
+                <div class="topbar-left">
+                    <h1 class="topbar-title">Remote Nodes</h1>
+                    <p class="topbar-subtitle">Connect to other nodes for federation. Enter URL, username, and password—no code changes needed.</p>
+                </div>
+                <a href="{% url 'admin_dashboard' %}" class="btn btn-outline btn-sm">Back to Dashboard</a>
+            </div>
+
+            <div class="card admin-users-card" style="margin-bottom: var(--space-xl);">
+                <div class="card-header">
+                    <h2 class="card-title">Add Remote Node</h2>
+                </div>
+                <form method="post" class="auth-form" style="max-width: 560px;">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="add">
+                    {% if form.non_field_errors %}
+                        <div class="alert alert-error" style="margin-bottom: var(--space-md);">
+                            {% for err in form.non_field_errors %}{{ err }}{% endfor %}
+                        </div>
+                    {% endif %}
+                    <div class="form-group">
+                        <label class="form-label" for="id_host">Node URL *</label>
+                        <input type="url" name="host" id="id_host" class="form-control" value="{{ form.host.value|default:'' }}" placeholder="https://other-node.com/api/" required>
+                        {% if form.host.errors %}<ul class="errorlist">{% for e in form.host.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="id_username">Username *</label>
+                        <input type="text" name="username" id="id_username" class="form-control" value="{{ form.username.value|default:'' }}" placeholder="Node username" required>
+                        {% if form.username.errors %}<ul class="errorlist">{% for e in form.username.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="id_password">Password *</label>
+                        <input type="password" name="password" id="id_password" class="form-control" placeholder="Node password" autocomplete="new-password">
+                        {% if form.password.errors %}<ul class="errorlist">{% for e in form.password.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+                        <p class="form-help">Used for Basic Auth when this node connects to you or you push content to them.</p>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Add Node</button>
+                </form>
+            </div>
+
+            <div class="card admin-users-card">
+                <div class="card-header">
+                    <h2 class="card-title">Connected Nodes</h2>
+                    <span class="card-count-badge">{{ nodes|length }} node{{ nodes|length|pluralize }}</span>
+                </div>
+                <div class="admin-table-wrapper">
+                    {% if nodes %}
+                    <table class="admin-metrics-table">
+                        <thead>
+                            <tr>
+                                <th>Host URL</th>
+                                <th>Username</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for node in nodes %}
+                            <tr>
+                                <td><code style="font-size: 0.85em;">{{ node.host }}</code></td>
+                                <td>{{ node.username }}</td>
+                                <td>
+                                    <a href="{% url 'node_edit' node.pk %}" class="btn btn-outline btn-sm">Edit</a>
+                                    <form method="post" action="{% url 'nodes_manage' %}" style="display: inline;" onsubmit="return confirm('Remove this node connection?');">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="delete">
+                                        <input type="hidden" name="node_id" value="{{ node.pk }}">
+                                        <button type="submit" class="btn btn-danger btn-sm">Remove</button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    {% else %}
+                    <p style="padding: var(--space-xl); color: var(--text-tertiary);">No remote nodes configured. Add one above to enable federation.</p>
+                    {% endif %}
+                </div>
+            </div>
+        </main>
+    </div>
+    <script src="{% static 'js/theme.js' %}"></script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+/* BankDash-style Admin Dashboard
+   Blue accent, clean widgets, responsive tables */
+
+.admin-dashboard-main {
+  max-width: 1400px;
+}
+
+/* Stat cards grid */
+.admin-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-lg);
+  margin-bottom: var(--space-xl);
+}
+
+.admin-stat-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-md);
+  transition: var(--transition);
+  box-shadow: var(--shadow-sm);
+}
+
+.admin-stat-card:hover {
+  border-color: var(--accent-primary);
+  box-shadow: var(--shadow);
+}
+
+.admin-stat-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.admin-stat-icon-users {
+  background: rgba(79, 70, 229, 0.12);
+  color: var(--accent-primary);
+}
+
+.admin-stat-icon-pending {
+  background: rgba(255, 149, 0, 0.12);
+  color: var(--warning);
+}
+
+.admin-stat-icon-posts {
+  background: rgba(52, 199, 89, 0.12);
+  color: var(--success);
+}
+
+.admin-stat-icon-comments {
+  background: rgba(0, 122, 255, 0.12);
+  color: var(--info);
+}
+
+.admin-stat-icon-follows {
+  background: rgba(99, 102, 241, 0.12);
+  color: #6366f1;
+}
+
+.admin-stat-icon-likes {
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--danger);
+}
+
+.admin-stat-icon-signups {
+  background: rgba(168, 85, 247, 0.12);
+  color: #a855f7;
+}
+
+.admin-stat-icon-follow-req {
+  background: rgba(14, 165, 233, 0.12);
+  color: #0ea5e9;
+}
+
+.admin-stat-card-warning .admin-stat-value {
+  color: var(--warning);
+}
+
+.admin-stat-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-stat-value {
+  font-size: var(--font-size-2xl);
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.admin-stat-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+/* Users table */
+.admin-users-card {
+  overflow: hidden;
+}
+
+.admin-table-wrapper {
+  overflow-x: auto;
+}
+
+.admin-metrics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-sm);
+}
+
+.admin-metrics-table th,
+.admin-metrics-table td {
+  padding: var(--space-md) var(--space-lg);
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-metrics-table th {
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: var(--font-size-xs);
+}
+
+.admin-metrics-table tbody tr:hover {
+  background: var(--muted);
+}
+
+[data-theme="dark"] .admin-metrics-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.admin-user-link {
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.admin-user-link:hover {
+  color: var(--accent-primary);
+}
+
+.admin-username {
+  display: block;
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+.admin-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-tiny);
+  font-weight: 600;
+}
+
+.admin-badge-approved {
+  background: rgba(52, 199, 89, 0.12);
+  color: var(--success);
+}
+
+.admin-badge-pending {
+  background: rgba(255, 149, 0, 0.12);
+  color: var(--warning);
+}
+
+.admin-user-actions {
+  display: flex;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+
+.admin-action-form {
+  display: inline;
+}
+
+.admin-table-empty {
+  text-align: center;
+  padding: var(--space-2xl);
+  color: var(--text-tertiary);
+}
+
+@media (max-width: 768px) {
+  .admin-stats-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .admin-metrics-table th,
+  .admin-metrics-table td {
+    padding: var(--space-sm) var(--space-md);
+    font-size: var(--font-size-xs);
+  }
+
+  .admin-metrics-table th:nth-child(n+5),
+  .admin-metrics-table td:nth-child(n+5) {
+    display: none;
+  }
+}

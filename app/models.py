@@ -212,17 +212,44 @@ class FollowRequest(models.Model):
         return f"{self.requester.username} wants to follow {self.target.username}"
     
 class Node(models.Model):
-    host = models.URLField(unique=True)
+    """
+    Remote node connection for federation.
+    - host: API base URL (e.g. https://other-node.com/api/)
+    - username: credential identifier (unique per node for inbound auth)
+    - password_hash: hashed password for inbound verification (legacy)
+    - password_encrypted: Fernet-encrypted password for outbound requests (reversible)
+    """
+    host = models.URLField(unique=True, help_text="Remote node API base URL (e.g. https://other-node.com/api/)")
     username = models.CharField(max_length=100)
-    password_hash = models.CharField(max_length=255)
+    password_hash = models.CharField(max_length=255, blank=True, null=True)
+    password_encrypted = models.TextField(blank=True, null=True, help_text="Encrypted password for outbound auth")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def set_password(self, raw_password):
         self.password_hash = make_password(raw_password)
         self.save(update_fields=['password_hash'])
     
+    def set_password_encrypted(self, raw_password):
+        """Store password encrypted for reversible retrieval (outbound auth)."""
+        from .node_auth import encrypt_password, decrypt_password
+        self.password_encrypted = encrypt_password(raw_password)
+        self.password_hash = make_password(raw_password)
+        self.save(update_fields=['password_hash', 'password_encrypted'])
+    
+    def get_password_for_outbound(self):
+        """Retrieve plain password for outbound Basic Auth. Returns None if not stored."""
+        if self.password_encrypted:
+            from .node_auth import decrypt_password
+            return decrypt_password(self.password_encrypted)
+        return None
+    
     def verify_password(self, raw_password):
-        return check_password(raw_password, self.password_hash)
+        if self.password_hash:
+            return check_password(raw_password, self.password_hash)
+        if self.password_encrypted:
+            pwd = self.get_password_for_outbound()
+            return pwd is not None and pwd == raw_password
+        return False
     
     def __str__(self):
         return f"{self.host} ({self.username})"
