@@ -15,6 +15,7 @@ EXEMPT_URL_PREFIXES = [
     "/signup/",
     "/pending-approval/",
     "/admin/",
+    "/admin-dashboard/",
     "/api/",
     "/media/",
     "/static/",

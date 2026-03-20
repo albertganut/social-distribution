@@ -1,0 +1,282 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard - Social Distribution</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <link rel="stylesheet" href="{% static 'css/admin_dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'css/artiweb.css' %}">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
+</head>
+<body class="artiweb-admin">
+    <div class="dashboard-container">
+        <aside class="sidebar artiweb-sidebar">
+            <div class="sidebar-header">
+                <div class="sidebar-brand">
+                    <div class="sidebar-logo-icon">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <rect width="24" height="24" rx="6" fill="url(#logoGradient)"/>
+                            <defs>
+                                <linearGradient id="logoGradient" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                                    <stop stop-color="#4f46e5"/>
+                                    <stop offset="1" stop-color="#6366f1"/>
+                                </linearGradient>
+                            </defs>
+                            <path d="M12 8L14 10L12 12M10 10H14" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <div class="sidebar-logo-text">
+                        <span class="sidebar-logo-primary">Social</span>
+                        <span class="sidebar-logo-secondary">Distribution</span>
+                    </div>
+                </div>
+            </div>
+            <nav class="sidebar-nav">
+                <div class="nav-section">
+                    <div class="nav-section-label">Admin</div>
+                    <a href="{% url 'admin_dashboard' %}" class="nav-item active">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+                            </svg>
+                            <span class="nav-label">Dashboard</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                    <a href="{% url 'nodes_manage' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/>
+                            </svg>
+                            <span class="nav-label">Remote Nodes</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                </div>
+                <div class="nav-section">
+                    <div class="nav-section-label">Main</div>
+                    <a href="{% url 'stream' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
+                            </svg>
+                            <span class="nav-label">Stream</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                    <a href="{% url 'public_stream_view' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                            </svg>
+                            <span class="nav-label">Explore</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                    <a href="{% url 'author_profile' user.author.id %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>
+                            </svg>
+                            <span class="nav-label">My Profile</span>
+                        </div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                </div>
+            </nav>
+            <div class="sidebar-footer">
+                <div class="sidebar-user">
+                    <div class="sidebar-user-avatar">{{ user.username|first|upper }}</div>
+                    <div class="sidebar-user-info">
+                        <div class="sidebar-user-name">{{ user.username }}</div>
+                        <div class="sidebar-user-email">Admin</div>
+                    </div>
+                </div>
+                <form action="{% url 'logout' %}" method="post" class="sidebar-logout">
+                    {% csrf_token %}
+                    <button type="submit" class="nav-item nav-item-danger">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
+                            </svg>
+                            <span class="nav-label">Logout</span>
+                        </div>
+                    </button>
+                </form>
+            </div>
+        </aside>
+
+        <main class="main-content admin-dashboard-main artiweb-main">
+            <div class="topbar artiweb-topbar">
+                <div class="topbar-left">
+                    <h1 class="topbar-title">Admin Dashboard</h1>
+                    <p class="topbar-subtitle">Node analytics & user metrics</p>
+                </div>
+                <div class="topbar-right">
+                    <a href="/admin/" class="btn btn-outline btn-sm" target="_blank">Django Admin</a>
+                    <button class="topbar-action-btn theme-toggle" onclick="toggleTheme()" title="Toggle theme">
+                        <span class="theme-toggle-icon">
+                            <svg class="topbar-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
+                            </svg>
+                        </span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Stat cards (BankDash-style) -->
+            <div class="admin-stats-grid">
+                <div class="admin-stat-card artiweb-stat-card">
+                    <div class="admin-stat-icon admin-stat-icon-users">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+                    </div>
+                    <div class="admin-stat-content">
+                        <span class="admin-stat-value artiweb-stat-value">{{ total_users }}</span>
+                        <span class="admin-stat-label">Total Users</span>
+                    </div>
+                </div>
+                <div class="admin-stat-card admin-stat-card-warning artiweb-stat-card">
+                    <div class="admin-stat-icon admin-stat-icon-pending">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    </div>
+                    <div class="admin-stat-content">
+                        <span class="admin-stat-value artiweb-stat-value">{{ pending_approvals }}</span>
+                        <span class="admin-stat-label">Pending Approvals</span>
+                    </div>
+                </div>
+                <div class="admin-stat-card artiweb-stat-card">
+                    <div class="admin-stat-icon admin-stat-icon-posts">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                    </div>
+                    <div class="admin-stat-content">
+                        <span class="admin-stat-value artiweb-stat-value">{{ total_posts }}</span>
+                        <span class="admin-stat-label">Total Posts</span>
+                    </div>
+                </div>
+                <div class="admin-stat-card artiweb-stat-card">
+                    <div class="admin-stat-icon admin-stat-icon-comments">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+                    </div>
+                    <div class="admin-stat-content">
+                        <span class="admin-stat-value artiweb-stat-value">{{ total_comments }}</span>
+                        <span class="admin-stat-label">Comments</span>
+                    </div>
+                </div>
+                <div class="admin-stat-card artiweb-stat-card">
+                    <div class="admin-stat-icon admin-stat-icon-follows">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+                    </div>
+                    <div class="admin-stat-content">
+                        <span class="admin-stat-value artiweb-stat-value">{{ total_follows }}</span>
+                        <span class="admin-stat-label">Follows</span>
+                    </div>
+                </div>
+                <div class="admin-stat-card artiweb-stat-card">
+                    <div class="admin-stat-icon admin-stat-icon-likes">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"/></svg>
+                    </div>
+                    <div class="admin-stat-content">
+                        <span class="admin-stat-value artiweb-stat-value">{{ total_likes }}</span>
+                        <span class="admin-stat-label">Likes</span>
+                    </div>
+                </div>
+                <div class="admin-stat-card artiweb-stat-card">
+                    <div class="admin-stat-icon admin-stat-icon-signups">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"/></svg>
+                    </div>
+                    <div class="admin-stat-content">
+                        <span class="admin-stat-value artiweb-stat-value">{{ recent_signups }}</span>
+                        <span class="admin-stat-label">Signups (7d)</span>
+                    </div>
+                </div>
+                <div class="admin-stat-card artiweb-stat-card">
+                    <div class="admin-stat-icon admin-stat-icon-follow-req">
+                        <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+                    </div>
+                    <div class="admin-stat-content">
+                        <span class="admin-stat-value artiweb-stat-value">{{ total_follow_requests }}</span>
+                        <span class="admin-stat-label">Follow Requests</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- User metrics table -->
+            <div class="card admin-users-card artiweb-users-card">
+                <div class="card-header">
+                    <h2 class="card-title">User Metrics</h2>
+                    <span class="card-count-badge">{{ user_metrics|length }} users</span>
+                </div>
+                <div class="admin-table-wrapper">
+                    <table class="admin-metrics-table">
+                        <thead>
+                            <tr>
+                                <th>User</th>
+                                <th>Status</th>
+                                <th>Posts</th>
+                                <th>Comments</th>
+                                <th>Followers</th>
+                                <th>Following</th>
+                                <th>Likes Given</th>
+                                <th>Signup</th>
+                                <th>Last Post</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for m in user_metrics %}
+                            <tr>
+                                <td>
+                                    <a href="{% url 'author_profile' m.author.id %}" class="admin-user-link">
+                                        {{ m.author.display_name|default:m.author.username }}
+                                    </a>
+                                    <span class="admin-username">@{{ m.author.username }}</span>
+                                </td>
+                                <td>
+                                    <span class="admin-badge admin-badge-{{ m.is_approved|yesno:'approved,pending' }}">
+                                        {{ m.is_approved|yesno:"Approved,Pending" }}
+                                    </span>
+                                </td>
+                                <td>{{ m.posts_count }}</td>
+                                <td>{{ m.comments_by_count }}</td>
+                                <td>{{ m.followers_count }}</td>
+                                <td>{{ m.following_count }}</td>
+                                <td>{{ m.likes_given }}</td>
+                                <td>{{ m.signup_date|date:"M d, Y" }}</td>
+                                <td>{{ m.last_post_date|date:"M d, Y"|default:"—" }}</td>
+                                <td>
+                                    {% if not m.is_approved %}
+                                    <div class="admin-user-actions">
+                                        <form method="post" action="{% url 'approve_signup_request' user.author.id m.author.id %}" class="admin-action-form">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-primary btn-sm">Approve</button>
+                                        </form>
+                                        <form method="post" action="{% url 'deny_signup_request' user.author.id m.author.id %}" class="admin-action-form" onsubmit="return confirm('Delete this user?');">
+                                            {% csrf_token %}
+                                            <button type="submit" class="btn btn-danger btn-sm">Deny</button>
+                                        </form>
+                                    </div>
+                                    {% else %}
+                                    <a href="{% url 'author_profile' m.author.id %}" class="btn btn-outline btn-sm">View</a>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="10" class="admin-table-empty">No non-admin users yet.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="{% static 'js/theme.js' %}"></script>
+</body>
+</html>
