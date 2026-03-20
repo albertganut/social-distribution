@@ -18,7 +18,8 @@ class FollowersAPITest(TestCase):
         self.author2.display_name = "Author 2"
         self.author1.fqid = f"http://testserver/api/authors/{self.author1.id}"
         self.author2.fqid = f"http://testserver/api/authors/{self.author2.id}"
-
+        self.author1.is_approved = True
+        self.author2.is_approved = True
         self.author1.save()
         self.author2.save()
 

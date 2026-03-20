@@ -10,14 +10,16 @@ class FollowAPITest(TestCase):
     def setUp(self):
         self.client = APIClient()
 
-        self.user1 = User.objects.create_user(username = "user1", password = "password")
+        self.user1 = User.objects.create_user(username="user1", password="password")
         self.author1 = self.user1.author
         self.author1.fqid = f"http://testserver/api/authors/{self.author1.id}"
+        self.author1.is_approved = True
         self.author1.save()
 
-        self.user2 = User.objects.create_user(username = "user2", password = "password")
+        self.user2 = User.objects.create_user(username="user2", password="password")
         self.author2 = self.user2.author
         self.author2.fqid = f"http://testserver/api/authors/{self.author2.id}"
+        self.author2.is_approved = True
         self.author2.save()
 
     def test_follow_request_created(self):
@@ -231,6 +233,7 @@ class FollowAPITest(TestCase):
         user3 = User.objects.create_user(username="user3", password="password")
         author3 = user3.author
         author3.fqid = f"http://testserver/api/authors/{author3.id}"
+        author3.is_approved = True
         author3.save()
 
         FollowRequest.objects.create(requester=author3, target=self.author1)

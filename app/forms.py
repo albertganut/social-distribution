@@ -1,3 +1,4 @@
+import requests
 from django import forms
 from django.core.exceptions import ValidationError
 from .models import Entry, Author, Follow, FollowRequest, Node
@@ -66,7 +67,7 @@ class NodeForm(forms.ModelForm):
     def clean_host(self):
         host = self.cleaned_data.get('host', '').strip().rstrip('/')
         if not host:
-            return host
+            raise ValidationError("Host URL is required.")
         if not (host.startswith('http://') or host.startswith('https://')):
             host = 'https://' + host
         if not host.endswith('/'):
@@ -74,6 +75,50 @@ class NodeForm(forms.ModelForm):
         if '/api/' not in host and not host.endswith('/api'):
             host = host.rstrip('/') + '/api/'
         return host
+
+    def clean_username(self):
+        username = (self.cleaned_data.get('username') or '').strip()
+        if not username:
+            raise ValidationError("Username is required.")
+        qs = Node.objects.filter(username=username)
+        if self.instance and self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise ValidationError("A node with this username already exists. Use a unique username per node.")
+        return username
+
+    def verify_connection(self, host, username, password):
+        """
+        Verify the node is reachable and credentials work.
+        Returns (success: bool, message: str).
+        """
+        if not password:
+            return False, "Password required to verify."
+        try:
+            url = host.rstrip("/") + "/authors/"
+            resp = requests.get(
+                url,
+                auth=(username, password),
+                timeout=8,
+                headers={"Accept": "application/json"},
+            )
+            if resp.status_code == 200:
+                return True, "Connection verified successfully."
+            if resp.status_code == 401:
+                return False, "Invalid username or password."
+            if resp.status_code == 403:
+                return True, "Connection ok (endpoint restricted)."
+            if resp.status_code == 404:
+                return True, "Connected (authors endpoint may differ)."
+            if resp.status_code >= 500:
+                return False, f"Remote server error ({resp.status_code}). Node may be temporarily unavailable."
+            return False, f"Unexpected response {resp.status_code}. Check URL and credentials."
+        except requests.Timeout:
+            return False, "Connection timed out. Check the URL and that the node is running."
+        except requests.ConnectionError:
+            return False, "Could not connect. Check the URL and that the node is reachable."
+        except Exception as e:
+            return False, str(e)[:120]
 
     def save(self, commit=True):
         instance = super().save(commit=False)

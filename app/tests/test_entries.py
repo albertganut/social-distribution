@@ -18,7 +18,9 @@ class EntriesAPITestCase(TestCase):
         self.user_author.author.fqid = f"http://testserver/api/authors/{self.user_author.author.id}"
         self.user_friend.author.fqid = f"http://testserver/api/authors/{self.user_friend.author.id}"
         self.user_stranger.author.fqid = f"http://testserver/api/authors/{self.user_stranger.author.id}"
-
+        self.user_author.author.is_approved = True
+        self.user_friend.author.is_approved = True
+        self.user_stranger.author.is_approved = True
         self.user_author.author.save()
         self.user_friend.author.save()
         self.user_stranger.author.save()

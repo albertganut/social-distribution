@@ -80,6 +80,16 @@
                 <a href="{% url 'admin_dashboard' %}" class="btn btn-outline btn-sm">Back to Dashboard</a>
             </div>
 
+            {% if messages %}
+            <div class="messages" style="margin-bottom: var(--space-lg);">
+                {% for msg in messages %}
+                <div class="alert alert-{{ msg.tags|default:'info' }}" style="margin-bottom: var(--space-sm);">
+                    {{ msg }}
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
             <div class="card admin-users-card" style="margin-bottom: var(--space-xl);">
                 <div class="card-header">
                     <h2 class="card-title">Add Remote Node</h2>

@@ -40,9 +40,8 @@ def authenticate_remote_node(request):
         return None
     username, password = decoded.split(":", 1)
 
-    try:
-        node = Node.objects.get(username=username)
-    except Node.DoesNotExist:
+    node = Node.objects.filter(username=username).first()
+    if not node:
         return None
 
     if node.verify_password(password):
@@ -81,53 +80,82 @@ def get_comment_fqid(comment, request):
     """Get FQID for a comment"""
     return comment.id  # Already stored as FQID
 
-def serialize_author(author, request):
+def serialize_author(author, request, for_remote=False):
     """
-    Serialize author to API format
+    Serialize author to API format.
+    for_remote: when True, convert relative URLs (e.g. /media/...) to absolute so remote nodes can fetch them.
     """
-    # use stored fqid if available, else it goes back to dynamic for old data
     base_url = get_base_url(request)
     fqid = author.fqid or f"{base_url}/api/authors/{author.id}"
-    web  = author.web or f"{base_url}/authors/{author.id}" # changed to fall back to HTML profile URL if web field is missing instead of falling back to the API URL
+    web = author.web or f"{base_url}/authors/{author.id}"
     host = author.host or f"{base_url}/api/"
+
+    profile_image = author.profile_image
+    if for_remote and profile_image and profile_image.startswith("/"):
+        profile_image = request.build_absolute_uri(profile_image)
 
     return {
         "type": "author",
         "id": fqid,
         "host": host,
-        "displayName": author.display_name or author.username, # tries to use display name, but falls back to username if not set
+        "displayName": author.display_name or author.username,
         "github": author.github,
-        "profileImage": author.profile_image,
+        "profileImage": profile_image,
         "web": web,
     }
 
 
-def serialize_entry(entry, request):
-    """Serialize entry to API format"""
+def serialize_entry(entry, request, for_remote=False):
+    """
+    Serialize entry to API format.
+    for_remote: when True, ensures images are embedded for federation (remote nodes cannot fetch relative URLs).
+    """
+    # Determine effective content type: if we have image_upload, treat as image when pushing to remote
+    content_type = entry.content_type
+    has_primary_image = bool(entry.image_upload)
+
     data = {
         "type": "entry",
         "id": get_entry_fqid(entry, request),
         "title": entry.title,
         "description": entry.description,
-        "contentType": entry.content_type,
-        "author": serialize_author(entry.author, request),
+        "contentType": content_type,
+        "author": serialize_author(entry.author, request, for_remote=for_remote),
         "published": entry.published.isoformat(),
         "visibility": entry.visibility
     }
-    
-    # Convert image to base64 only when returning API data
-    if entry.image_upload and entry.content_type in [Entry.IMAGE_PNG, Entry.IMAGE_JPEG]:
+
+    # Primary image: embed as base64 when we have image_upload (regardless of content_type for remote)
+    if has_primary_image:
         try:
             with entry.image_upload.open("rb") as f:
-                encoded = base64.b64encode(f.read()).decode("utf-8")
-                data["content"] = encoded
-        except Exception as e:
-            # Fallback to stored content if image file read fails
+                raw = f.read()
+            encoded = base64.b64encode(raw).decode("utf-8")
+            data["content"] = encoded
+            if for_remote or content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG):
+                data["contentType"] = Entry.IMAGE_PNG if (entry.image_upload.name or "").lower().endswith(".png") else Entry.IMAGE_JPEG
+        except Exception:
             data["content"] = entry.content or ""
     else:
-        # For text entries, use the content field directly
-        data["content"] = entry.content
-    
+        data["content"] = entry.content or ""
+
+    # Additional images (EntryImage) for remote: include as base64 array
+    if for_remote:
+        extra_images = []
+        for ei in entry.entry_images.order_by("order"):
+            try:
+                with ei.image.open("rb") as f:
+                    raw = f.read()
+                ext = "png" if (ei.image.name or "").lower().endswith(".png") else "jpg"
+                extra_images.append({
+                    "contentType": f"image/{ext};base64",
+                    "content": base64.b64encode(raw).decode("utf-8"),
+                })
+            except Exception:
+                pass
+        if extra_images:
+            data["images"] = extra_images
+
     return data
 
 
@@ -530,6 +558,10 @@ def handle_inbox_entry(recipient_author, entry_obj):
         except Exception:
             pass
 
+    extra_images = entry_obj.get("images", [])
+    if not isinstance(extra_images, list):
+        extra_images = []
+
     entry = Entry(
         uuid=uuid.uuid4(),
         fqid=entry_fqid,
@@ -544,6 +576,24 @@ def handle_inbox_entry(recipient_author, entry_obj):
     if image_file:
         entry.image_upload = image_file
     entry.save()
+
+    # Store additional images (EntryImage)
+    from .models import EntryImage
+    for idx, img_obj in enumerate(extra_images):
+        if not isinstance(img_obj, dict):
+            continue
+        img_content = img_obj.get("content", "")
+        img_ct = img_obj.get("contentType", "")
+        if not img_content or "base64" not in img_ct:
+            continue
+        try:
+            raw = base64.b64decode(img_content)
+            ext = "png" if "png" in img_ct else "jpg"
+            from django.core.files.base import ContentFile
+            cf = ContentFile(raw, name=f"inbox_{entry_fqid.split('/')[-1]}_ex{idx}.{ext}")
+            EntryImage.objects.create(entry=entry, image=cf, order=idx)
+        except Exception:
+            pass
 
 
 def handle_inbox_follow(author, follow_obj, request):
@@ -1704,6 +1754,7 @@ def author_entries(request, author_serial):
         try:
             from app.federation import push_entry_to_remote_followers
             push_entry_to_remote_followers(entry, request)
-        except Exception:
-            pass
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).exception("Federation push failed for entry %s: %s", entry.uuid, e)
         return JsonResponse(serialize_entry(entry, request), status=201)
