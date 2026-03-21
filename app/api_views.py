@@ -2,9 +2,8 @@
 API views for CMPUT 404 SocialDistribution specification.
 Implements comment endpoints, inbox, and stream/entries with visibility rules.
 """
-import json
-import base64
-import uuid
+import json, base64, uuid, requests
+from requests.auth import HTTPBasicAuth
 from datetime import datetime
 from urllib.parse import urlparse
 from django.http import JsonResponse, HttpResponse, HttpResponseNotFound, HttpResponseForbidden, HttpResponseBadRequest
@@ -16,12 +15,16 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q, Count
 from django.conf import settings
 from django.shortcuts import get_object_or_404
-import requests
 from .models import Author, Entry, Comment, Like, Follow, Node, FollowRequest
-from urllib.parse import unquote
+from urllib.parse import unquote, quote
 from rest_framework.decorators import api_view
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
+
+
+def get_local_node_credentials():
+    # TODO: Get our own node's credentials
+    return "username", "password"
 
 def get_authenticated_author(request):
     """
@@ -1439,16 +1442,62 @@ def author_detail(request, author_identifier):
             author.profile_description = data["profileDescription"]
 
         author.save()
+
         return JsonResponse(serialize_author(author, request))
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Get a list of authors that the specified author is following",
-    responses={200: openapi.Response('Following list'), 403: 'Forbidden', 404: 'Author not found'}
+    operation_description=(
+        "Retrieve the list of authors that the specified author (AUTHOR_SERIAL) is following.\n\n"
+        "**Authentication required:** Must be authenticated as the author via Django session or HTTP Basic Auth.\n\n"
+        "**Use case:** Allows a local author to view all the authors they follow, including both local and remote authors.\n\n"
+    ),
+    responses={
+        200: openapi.Response(
+            description="List of following authors",
+            examples={
+                "application/json": {
+                    "type": "following",
+                    "following": [
+                        {
+                            "id": "97090680-8d71-44ee-b9ac-090f6286b45a",
+                            "type": "author",
+                            "displayName": "Alice Smith",
+                            "github": "https://github.com/alicesmith",
+                            "profileImage": "https://i.imgur.com/example.jpeg",
+                            "profileDescription": "Writer and blogger",
+                            "web": "http://localnode/authors/alice"
+                        },
+                        {
+                            "id": "http://remotenode/api/authors/5f57808f-0bc9-4b3d-bdd1-bb07c976d12d",
+                            "type": "author",
+                            "error": "Could not fetch remote author"
+                        }
+                    ]
+                }
+            }
+        ),
+        401: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Authentication required"}}
+        ),
+        403: openapi.Response(
+            description="Forbidden",
+            examples={"application/json": {"error": "Forbidden"}}
+        ),
+        404: openapi.Response(
+            description="Author not found",
+            examples={"application/json": {"error": "Author not found"}}
+        )
+    },
+    tags=["following"]
 )
 @api_view(['GET'])
 def author_following(request, author_serial):
-    
+    """
+    GET /api/authors/{AUTHOR_SERIAL}/following
+    Returns the JSON objects for the authors a local author is following.
+    """
     if not get_authenticated_author(request):
         return JsonResponse({"error" : "Authentication required"}, status = 401)
 
@@ -1464,17 +1513,47 @@ def author_following(request, author_serial):
     following_list = []
 
     for f in followings:
-            
-        if f.followee_id:
-            followee = Author.objects.get(id=f.followee_id)
-            following_list.append(serialize_author(followee, request))
+        if is_local_url(f.followee_fqid, request):
+            try:
+                followee = Author.objects.get(id=f.followee_id)
+                following_list.append(serialize_author(followee, request))
+            except Author.DoesNotExist:
+                following_list.append({
+                    "id": f.followee_id,
+                    "type": "author",
+                    "error": "Local author not found"
+                })
+
         else:
-            # remote
-            following_list.append({
-                "id": f.followee_fqid,
-                "type": "author",
-                # TODO add more fields
-            })
+            if not f.followee_fqid:
+                following_list.append({
+                    "type": "author",
+                    "error": "Missing followee FQID"
+                })
+                continue
+
+            try:
+                parsed = urlparse(f.followee_fqid)
+                node_base = f"{parsed.scheme}://{parsed.netloc}"
+
+                encoded = quote(f.followee_fqid, safe='')
+                url = f"{node_base}/api/authors/{encoded}"
+
+                username, password = get_local_node_credentials()
+
+                resp = requests.get(url, headers={"Accept": "application/json"}, auth=HTTPBasicAuth(username, password),timeout=5)
+
+                if resp.status_code in [200, 201]:
+                    following_list.append(resp.json())
+                else:
+                    raise Exception
+
+            except requests.RequestException:
+                following_list.append({
+                    "id": f.followee_fqid,
+                    "type": "author",
+                    "error": "Could not fetch remote author"
+                })
 
     return JsonResponse({"type": "following", "following": following_list})
 
@@ -1493,10 +1572,18 @@ def author_following(request, author_serial):
     operation_description="Unfollow another author",
     responses={200: openapi.Response('Unfollowed'), 403: 'Forbidden'}
 )
-@api_view(['DELETE', 'GET', 'PUT'])
+@api_view(['GET', 'PUT', 'DELETE'])
 def author_following_user(request, author_serial, foreign_author_fqid):
     """
-        only local
+    GET /api/authors/{AUTHOR_SERIAL}/following/{FOREIGN_AUTHOR_FQID}
+    Checks if the local author AUTHOR_SERIAL is following FOREIGN_AUTHOR_FQID
+
+    PUT /api/authors/{AUTHOR_SERIAL}/following/{FOREIGN_AUTHOR_FQID}
+    Local AUTHOR_SERIAL generates a follow request (if none exists) for FOREIGN_AUTHOR_FQID. 
+    If foreign author is on a different node, author's node generates a follow request and POSTs it to the foreign author's inbox API endpoint
+
+    DELETE /api/authors/{AUTHOR_SERIAL}/following/{FOREIGN_AUTHOR_FQID}
+    AUTHOR_SERIAL unfollows FOREIGN_AUTHOR_FQID (must be authenticated)
     """
     foreign_author_fqid = unquote(foreign_author_fqid)
 
