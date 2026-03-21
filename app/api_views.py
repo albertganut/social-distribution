@@ -9,8 +9,7 @@ from datetime import datetime
 from urllib.parse import urlparse
 from django.http import JsonResponse, HttpResponse, HttpResponseNotFound, HttpResponseForbidden, HttpResponseBadRequest
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_http_methods
-from django.contrib.auth.decorators import login_required
+from django.contrib.auth import authenticate
 from django.utils import timezone
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.core.exceptions import ValidationError
@@ -24,28 +23,56 @@ from rest_framework.decorators import api_view
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
 
-def authenticate_remote_node(request):
+def get_authenticated_author(request):
+    """
+    Get authenticated author from request (basic auth or session)
+    Return: Author or None
+    """
+
+    # Session
+    if request.user.is_authenticated and hasattr(request.user, 'author') and request.user.author and request.user.author.is_approved:
+        return request.user.author
+
+    # Basic auth
+    auth_header = request.headers.get("Authorization")
+    if not auth_header or not auth_header.startswith("Basic "):
+        return None
+    
+    try:
+        encoded = auth_header.split(" ", 1)[1].strip()
+        decoded = base64.b64decode(encoded).decode("utf-8")
+        username, password = decoded.split(":", 1)
+    except Exception:
+        return None
+
+    user = authenticate(username=username, password=password)
+    if user and hasattr(user, 'author') and user.author and hasattr(user.author, "is_approved") and user.author.is_approved:
+        request.user = user
+        return user.author
+
+    return None
+
+def get_authenticated_node(request):
+    """
+    Get authenticated node from request (basic auth)
+    Return: Node or None
+    """
     auth_header = request.headers.get("Authorization")
     if not auth_header or not auth_header.startswith("Basic "):
         return None
 
-    encoded = auth_header.split(" ", 1)[1].strip()
     try:
+        encoded = auth_header.split(" ", 1)[1].strip()
         decoded = base64.b64decode(encoded).decode("utf-8")
+        username, password = decoded.split(":", 1)
     except Exception:
         return None
 
-    # decoded is username:password
-    if ":" not in decoded:
-        return None
-    username, password = decoded.split(":", 1)
-
     node = Node.objects.filter(username=username).first()
-    if not node:
-        return None
 
-    if node.verify_password(password):
+    if node and node.verify_password(password):
         return node
+    
     return None
 
 
@@ -222,14 +249,6 @@ def serialize_comment(comment, request, include_likes=True):
     if include_likes:
         result["likes"] = _build_likes_response(comment.id, request, page=1, size=50)
     return result
-
-
-def get_authenticated_author(request):
-    """Get authenticated author from request (basic auth or session)"""
-    if request.user.is_authenticated and hasattr(request.user, 'author') and request.user.author:
-        return request.user.author
-    return None
-
 
 def get_requesting_author(request):
     """Get the author making the request (for access control). Uses session auth."""
@@ -792,7 +811,7 @@ def inbox(request, author_serial):
     For remote node-to-node communication, requires Basic Auth.
     """
     # Check for remote node authentication (for node-to-node communication)
-    is_remote_node = authenticate_remote_node(request)
+    is_remote_node = get_authenticated_node(request)
     
     # If request is from a remote node (has Basic Auth), verify it
     # Local requests can also use session auth, so we allow both
@@ -859,7 +878,7 @@ def get_entry_comments(request, author_serial, entry_serial):
             return JsonResponse({"error": "Entry not found"}, status=404)
         comments_qs = Comment.objects.filter(entry_local=entry).order_by('-published')
         if entry.visibility == "FRIENDS":
-            if authenticate_remote_node(request):
+            if get_authenticated_node(request):
                 return JsonResponse({"error": "Forbidden"}, status=403)
             requester = get_requesting_author(request)
             if not can_access_friends_only_comments(requester, entry, comments_qs, request):
@@ -922,7 +941,7 @@ def get_entry_comments_by_fqid(request, entry_fqid_encoded):
             return JsonResponse({"error": "Entry not found"}, status=404)
         comments_qs = Comment.objects.filter(entry_fqid=entry_fqid).order_by('-published')
         if entry.visibility == "FRIENDS":
-            if authenticate_remote_node(request):
+            if get_authenticated_node(request):
                 return JsonResponse({"error": "Forbidden"}, status=403)
             requester = get_requesting_author(request)
             if not can_access_friends_only_comments(requester, entry, comments_qs, request):
@@ -964,7 +983,7 @@ def get_single_comment(request, author_serial, entry_serial, comment_fqid_encode
         if not comment:
             return JsonResponse({"error": "Comment not found"}, status=404)
         if entry.visibility == "FRIENDS":
-            if authenticate_remote_node(request):
+            if get_authenticated_node(request):
                 return JsonResponse({"error": "Forbidden"}, status=403)
             requester = get_requesting_author(request)
             if not can_access_friends_only_comments(requester, entry, comments_qs, request):
@@ -1041,7 +1060,7 @@ def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded
             return JsonResponse({"error": "Comment not found"}, status=404)
         comments_qs = Comment.objects.filter(id=comment_fqid)
         if entry.visibility == "FRIENDS":
-            if authenticate_remote_node(request):
+            if get_authenticated_node(request):
                 return JsonResponse({"error": "Forbidden"}, status=403)
             requester = get_requesting_author(request)
             if not can_access_friends_only_comments(requester, entry, comments_qs, request):
@@ -1188,27 +1207,73 @@ def stream_api(request):
         "items": entries_data
     }, safe=False)
 
-
 @swagger_auto_schema(
     method='get',
-    operation_description="Returns a JSON list of all authors on this node with pagination",
-    manual_parameters=[
-        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
-        openapi.Parameter('size', openapi.IN_QUERY, description="Authors per page", type=openapi.TYPE_INTEGER, default=5),
-    ],
-    responses={200: openapi.Response('List of authors')}
+    operation_description=(
+        "Returns a paginated JSON list of all authors on this node.\n\n"
+        "**Authentication required:** Only authenticated users or nodes may call this endpoint. Authentication required via Basic Auth or Django Auth. "
+        "Unauthenticated requests will return a 401 Unauthorized error.\n\n"
+        "**Use case:** This endpoint is used to retrieve the list of authors known to this node, "
+        "for displaying in user interfaces or for programmatic access by other nodes."
+    ),
+    manual_parameters=[openapi.Parameter( 'page', openapi.IN_QUERY, description='Page number to return (default is 1)', type=openapi.TYPE_INTEGER, required=False, default=1), 
+                        openapi.Parameter('size', openapi.IN_QUERY, description='Number of authors per page (default is 5)', type=openapi.TYPE_INTEGER, required=False, default=5)],
+    responses={
+        200: openapi.Response(
+            description="List of authors on the node",
+            examples={"application/json": 
+            {
+                "type": "authors",
+                "authors": [{
+                            "type": "author",
+                            "id": "http://nodeaaaa/api/authors/111",
+                            "host": "http://nodeaaaa/api/",
+                            "displayName": "Greg Johnson",
+                            "github": "http://github.com/gjohnson",
+                            "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
+                            "web": "http://nodeaaaa/authors/greg"
+                            },
+                            {
+                            "type": "author",
+                            "id": "http://nodeaaaa/api/authors/112",
+                            "host": "http://nodeaaaa/api/",
+                            "displayName": "Mary Johnson",
+                            "github": "http://github.com/mjohnson",
+                            "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
+                            "web": "http://nodeaaaa/authors/mary"
+                            }],
+                "page_number": 1,
+                "size": 5,
+                "count": 2,
+                "num_pages": 1
+            }}
+        ),
+        401: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Authentication required"}}
+        )
+    }
 )
 @api_view(['GET'])
 def authors_list(request):
     """
     GET /api/authors/
-    Returns a JSON list of all authors on this node with pagination
-    Query parameters:
-        - page: page number to return (default 1)
-        - size: authors per page (default 5)
-    """
 
-    # TODO Add authentication for local + remote, update tests
+    Returns a JSON list of all authors on this node, paginated.
+    
+    **Query Parameters:**
+    - `page` (integer, optional): Page number to return. Default: 1
+    - `size` (integer, optional): Number of authors per page. Default: 5
+
+    **Authentication:**
+    - Either a logged-in Django user session or HTTP Basic Authentication for a node or Django user.
+
+    **Responses:**
+    - `200 OK`: Returns paginated authors list.
+    - `401 Unauthorized`: If neither an authenticated user nor node is provided.
+    """
+    if not (get_authenticated_author(request) or get_authenticated_node(request)):
+        return JsonResponse({"error" : "Authentication required"}, status = 401)
 
     authors = Author.objects.all().order_by('id') # get all the authors from the DB
 
@@ -1232,31 +1297,108 @@ def authors_list(request):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Returns the JSON object for a specific author",
-    responses={200: openapi.Response('Author object'), 404: 'Author not found'}
+    operation_description=(
+        "Retrieve a specific author on this node (local) or from a remote node.\n\n"
+        "**Authentication required:** Either a logged-in Django user session, HTTP Basic Auth, or authenticated node.\n\n"
+        "**Use case:** To get the full JSON object for an author by their AUTHOR_SERIAL (local) or AUTHOR_FQID (remote).\n\n"
+    ),
+    responses={
+        200: openapi.Response(
+            description="Author object",
+            examples={
+                "application/json": {
+                    "type": "author",
+                    "id": "http://nodeaaaa/api/authors/111",
+                    "host": "http://nodeaaaa/api/",
+                    "displayName": "Greg Johnson",
+                    "github": "http://github.com/gjohnson",
+                    "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
+                    "profileDescription": "Example bio",
+                    "web": "http://nodeaaaa/authors/greg"
+                }
+            }
+        ),
+        401: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Authentication required"}}
+        ),
+        404: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Author not found"}}
+        )
+    }
 )
 @swagger_auto_schema(
     method='put',
-    operation_description="Update author (must be authenticated as that author)",
+    operation_description=(
+        "Update a specific author (local only).\n\n"
+        "**Authentication required:** Must be logged in as the author being updated. (Django Auth or Http Basic Auth)\n\n"
+        "**When to use:** Authenticated author wants to update their own profile.\n\n"
+        "**Request body:** JSON object containing fields to update. All fields are optional.\n\n"
+    ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         properties={
-            'displayName': openapi.Schema(type=openapi.TYPE_STRING),
-            'github': openapi.Schema(type=openapi.TYPE_STRING),
-            'profileImage': openapi.Schema(type=openapi.TYPE_STRING),
-            'profileDescription': openapi.Schema(type=openapi.TYPE_STRING),
-        }
+            'displayName': openapi.Schema(
+                type=openapi.TYPE_STRING,
+                example="Lara Croft",
+                description="Display name of the author"
+            ),
+            'github': openapi.Schema(
+                type=openapi.TYPE_STRING,
+                example="https://github.com/laracroft",
+                description="GitHub profile URL"
+            ),
+            'profileImage': openapi.Schema(
+                type=openapi.TYPE_STRING,
+                example="https://i.imgur.com/k7XVwpB.jpeg",
+                description="URL to the author's profile image"
+            ),
+            'profileDescription': openapi.Schema(
+                type=openapi.TYPE_STRING,
+                example="Adventure seeker and archaeologist",
+                description="Short bio of the author"
+            ),
+        },
+        description="Fields to update for the author (all optional)"
     ),
-    responses={200: openapi.Response('Updated author object'), 401: 'Unauthorized'}
+    responses={
+        200: openapi.Response(
+            description="Updated author object",
+            examples={
+                "application/json": {
+                    "type": "author",
+                    "id": "http://nodeaaaa/api/authors/111",
+                    "host": "http://nodeaaaa/api/",
+                    "displayName": "Lara Croft",
+                    "github": "https://github.com/laracroft",
+                    "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
+                    "profileDescription": "Adventure seeker and archaeologist",
+                    "web": "http://nodeaaaa/authors/greg"
+                }
+            }
+        ),
+        401: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Authentication required"}}
+        ),
+        404: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Author not found"}}
+        )
+    }
 )
 @api_view(['GET', 'PUT'])
 def author_detail(request, author_identifier):
     """
-    GET /api/authors/{AUTHOR_SERIAL} - Returns the JSON object for a specific author, or 404 if not found
-    PUT /api/authors/{AUTHOR_SERIAL} - Update author (must be authenticated as that author), returns the updated author
-    GET /api/authors/{AUTHOR_FQID} - for remote access to json obj of author
+    GET /api/authors/{AUTHOR_SERIAL} or /api/authors/{AUTHOR_FQID}
+    Returns the JSON object for a specific author.
+
+    PUT /api/authors/{AUTHOR_SERIAL}
+    Updates the author profile. Requires authentication as that author.
     """
-    # TODO Add authentication on GET for local + remote then update tests
+    if not (get_authenticated_author(request) or get_authenticated_node(request)):
+        return JsonResponse({"error" : "Authentication required"}, status = 401)
 
     # Path converters may pass UUID objsct for local authors, or a string/FQID.
     # Only URL-decode if string/FQID. UUIDs just need to be cast to str.
@@ -1306,13 +1448,15 @@ def author_detail(request, author_identifier):
 )
 @api_view(['GET'])
 def author_following(request, author_serial):
-    # warning: no pagination
+    
+    if not get_authenticated_author(request):
+        return JsonResponse({"error" : "Authentication required"}, status = 401)
 
     author = get_object_or_404(Author, id = author_serial)
 
     if (request.user != author.user):
         return JsonResponse({"error": "Forbidden"}, status = 403)
-        
+
     follower_fqid = get_author_fqid(author, request)
     followings = Follow.objects.filter(
         Q(follower_id=author.id) | Q(follower_fqid=follower_fqid)
@@ -1320,8 +1464,8 @@ def author_following(request, author_serial):
     following_list = []
 
     for f in followings:
+            
         if f.followee_id:
-            # local
             followee = Author.objects.get(id=f.followee_id)
             following_list.append(serialize_author(followee, request))
         else:
@@ -1467,7 +1611,7 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
     author = get_object_or_404(Author, id=author_serial)
 
     is_local_author = request.user == author.user
-    is_remote_node = authenticate_remote_node(request)
+    is_remote_node = get_authenticated_node(request)
 
     if (is_remote_node and request.method != "GET"):
         return JsonResponse({"error": "Method not allowed"}, status = 405)
@@ -1569,7 +1713,7 @@ def entry_detail(request, author_serial, entry_serial):
     entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
     is_local_author = request.user.is_authenticated and request.user == author.user
     is_local_user = request.user.is_authenticated
-    is_remote_node = authenticate_remote_node(request)
+    is_remote_node = get_authenticated_node(request)
 
     if (is_remote_node and request.method != "GET"):
         return JsonResponse({"error": "Method not allowed"}, status=405)
@@ -1678,7 +1822,7 @@ def author_entries(request, author_serial):
 
     is_local_author = request.user.is_authenticated and request.user == author.user
     is_local_user = request.user.is_authenticated
-    is_remote_node = authenticate_remote_node(request)
+    is_remote_node = get_authenticated_node(request)
 
     if request.method == "GET":
         entries = Entry.objects.filter(author=author).exclude(visibility="DELETED").order_by("-published")
