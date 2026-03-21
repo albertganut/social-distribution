@@ -3,28 +3,22 @@ API views for CMPUT 404 SocialDistribution specification.
 Implements comment endpoints, inbox, and stream/entries with visibility rules.
 """
 import json, base64, uuid, requests
-from requests.auth import HTTPBasicAuth
 from datetime import datetime
 from urllib.parse import urlparse
-from django.http import JsonResponse, HttpResponse, HttpResponseNotFound, HttpResponseForbidden, HttpResponseBadRequest
+from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.contrib.auth import authenticate
 from django.utils import timezone
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.core.exceptions import ValidationError
-from django.db.models import Q, Count
-from django.conf import settings
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from .models import Author, Entry, Comment, Like, Follow, Node, FollowRequest
+from .models import Author, Entry, Comment, Like, Follow, Node, FollowRequest2
 from urllib.parse import unquote, quote
 from rest_framework.decorators import api_view
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
 
-
-def get_local_node_credentials():
-    # TODO: Get our own node's credentials
-    return "username", "password"
 
 def get_authenticated_author(request):
     """
@@ -1531,24 +1525,13 @@ def author_following(request, author_serial):
                     "error": "Missing followee FQID"
                 })
                 continue
+            from app.federation import get_remote_author
 
-            try:
-                parsed = urlparse(f.followee_fqid)
-                node_base = f"{parsed.scheme}://{parsed.netloc}"
+            author_json = get_remote_author(f.followee_fqid)
 
-                encoded = quote(f.followee_fqid, safe='')
-                url = f"{node_base}/api/authors/{encoded}"
-
-                username, password = get_local_node_credentials()
-
-                resp = requests.get(url, headers={"Accept": "application/json"}, auth=HTTPBasicAuth(username, password),timeout=5)
-
-                if resp.status_code in [200, 201]:
-                    following_list.append(resp.json())
-                else:
-                    raise Exception
-
-            except requests.RequestException:
+            if author_json:
+                following_list.append(author_json)
+            else:
                 following_list.append({
                     "id": f.followee_fqid,
                     "type": "author",
@@ -1559,18 +1542,112 @@ def author_following(request, author_serial):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Check if author is following another author",
-    responses={200: openapi.Response('Following status'), 403: 'Forbidden'}
+    operation_description=(
+        "Check if a local author is following another author.\n\n"
+
+        "**Authentication required:** Must be authenticated as the local author "
+        "(Django session or HTTP Basic Auth).\n\n"
+
+        "**Use case:** To determine whether a follow relationship exists between the local author "
+        "and the target author."
+    ),
+    responses={
+        200: openapi.Response(
+            description="Following status",
+            examples={"application/json": {"following": "true"}}
+        ),
+        401: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Authentication required"}}
+        ),
+        403: openapi.Response(
+            description="Forbidden",
+            examples={"application/json": {"error": "Forbidden"}}
+        ),
+        404: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Author not found"}}
+        )
+    },
+    tags=["following"]
 )
 @swagger_auto_schema(
     method='put',
-    operation_description="Follow another author",
-    responses={200: openapi.Response('Follow request sent'), 403: 'Forbidden'}
+    operation_description=(
+        "Follow another author or send a follow request.\n\n"
+
+        "**Authentication required:** Must be authenticated as the local author "
+        "(Django session or HTTP Basic Auth).\n\n"
+
+        "**Use case:** Authenticated author wants to follow another author.\n"
+        "If the target author is local: creates a pending follow request.\n"
+        "If the target author is remote: sends a follow request to the remote node "
+        "and marks the author as followed locally.\n"
+        "**(foreign_author_fqid should be percent encoded)**"
+    ),
+    responses={
+        200: openapi.Response(
+            description="Follow result",
+            examples={
+                "application/json": {
+                    "following": "true",
+                    "message": "Sent follow request"
+                }
+            }
+        ),
+        401: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Authentication required"}}
+        ),
+        403: openapi.Response(
+            description="Forbidden",
+            examples={"application/json": {"error": "Forbidden"}}
+        ),
+        404: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Author not found"}}
+        )
+    },
+    tags=["following"]
 )
 @swagger_auto_schema(
     method='delete',
-    operation_description="Unfollow another author",
-    responses={200: openapi.Response('Unfollowed'), 403: 'Forbidden'}
+    operation_description=(
+        "Unfollow an author and/or cancel a pending follow request.\n\n"
+
+        "**Authentication required:** Must be authenticated as the local author "
+        "(Django session or HTTP Basic Auth).\n\n"
+
+        "**Use case:** Authenticated author wants to stop following another author "
+        "and/or cancel a previously sent follow request.\n"
+        "If a follow relationship exists: it is deleted.\n"
+        "If a pending follow request exists: it is deleted.\n"
+        "**foreign_author_fqid should be percent encoded**"
+    ),
+    responses={
+        200: openapi.Response(
+            description="Unfollow result",
+            examples={
+                "application/json": {
+                    "following": "false",
+                    "message": "Unfollowed"
+                }
+            }
+        ),
+        401: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Authentication required"}}
+        ),
+        403: openapi.Response(
+            description="Forbidden",
+            examples={"application/json": {"error": "Forbidden"}}
+        ),
+        404: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Author not found"}}
+        )
+    },
+    tags=["following"]
 )
 @api_view(['GET', 'PUT', 'DELETE'])
 def author_following_user(request, author_serial, foreign_author_fqid):
@@ -1585,6 +1662,10 @@ def author_following_user(request, author_serial, foreign_author_fqid):
     DELETE /api/authors/{AUTHOR_SERIAL}/following/{FOREIGN_AUTHOR_FQID}
     AUTHOR_SERIAL unfollows FOREIGN_AUTHOR_FQID (must be authenticated)
     """
+
+    if not (get_authenticated_author(request)):
+        return JsonResponse({"error" : "Authentication required"}, status = 401)
+
     foreign_author_fqid = unquote(foreign_author_fqid)
 
     author = get_object_or_404(Author, id = author_serial)
@@ -1603,34 +1684,82 @@ def author_following_user(request, author_serial, foreign_author_fqid):
         return JsonResponse({"following": "true"})
     
     elif request.method == "PUT":
-        follow, created = Follow.objects.get_or_create(
-            follower_fqid=follower_fqid,
-            followee_fqid=foreign_author_fqid,
-            defaults={"follower_id": author.id},
-        )
-        if not follow.follower_id:
-            follow.follower_id = author.id
-            follow.save(update_fields=["follower_id"])
-        if created:
-            # TODO post to their inbox if different node
-            pass
 
-            return JsonResponse({"following":"true", "message":"Sent follow request"})
+        try:
+            already_follows = Follow.objects.get(follower_fqid = follower_fqid, followee_fqid = foreign_author_fqid)
+            if already_follows:
+                return JsonResponse({"following": "true", "message": "Already following"})
 
-        return JsonResponse({"following":"true", "message": "Already following"})
+        except Follow.DoesNotExist:
 
+            # If the requestee is on another node, we send the follow request but dont create it locally, we just set them as followed
+            # This is because we will never recieve confirmation that the follow request was accepted/denied, on their end they can just choose whether or not to push to the requester's inbox
+            # If the requestee is on our node, we create the follow request and show them as pending till its accepted, then create the object
+
+            if is_local_url(foreign_author_fqid, request):
+                follow_request, created = FollowRequest2.objects.get_or_create(
+                    requester_fqid=follower_fqid,
+                    requestee_fqid=foreign_author_fqid,
+                    defaults={"follower_id": author.id}
+                )
+
+                # dont really need to set these but might as well
+                if not follow_request.requester_id:
+                    follow_request.requester_id = author.id
+                    follow_request.save(update_fields=["requester_id"])
+
+                if not follow_request.requestee_id:
+                    follow_request.requestee_id = foreign_author_fqid.rstrip('/').split('/')[-1]
+                    follow_request.save(update_fields=["requestee_id"])
+                
+                return JsonResponse({"following":"false", "message":"Sent follow request"})
+
+            else:
+
+                from app.federation import post_to_remote_inbox, get_node_for_host
+                # TODO
+                # create follow request object
+                # post to inbox
+
+                # create if the above is successful
+                follow, created = Follow.objects.get_or_create(
+                    follower_fqid=follower_fqid,
+                    followee_fqid=foreign_author_fqid,
+                    defaults={"follower_id": author.id}
+                )
+
+                return JsonResponse({"following":"true", "message":"Sent follow request"})
 
     elif request.method == "DELETE":
-        try:
-            follow = Follow.objects.get(
-                follower_fqid=follower_fqid,
-                followee_fqid=foreign_author_fqid
-            )
+        deleted_follow = False
+        deleted_request = False
+
+        follow = Follow.objects.filter(
+            follower_fqid=follower_fqid,
+            followee_fqid=foreign_author_fqid
+        ).first()
+
+        if follow:
             follow.delete()
+            deleted_follow = True
+
+        follow_request = FollowRequest2.objects.filter(
+            requester_fqid=follower_fqid,
+            requestee_fqid=foreign_author_fqid,
+        ).first()
+
+        if follow_request:
+            follow_request.delete()
+            deleted_request = True
+
+        if deleted_follow:
             return JsonResponse({"following": "false", "message": "Unfollowed"}, status=200)
-        
-        except Follow.DoesNotExist:
-            return JsonResponse({"following": "false", "message": "Not following"}, status=200)
+
+        # only does something for local to local authors
+        if deleted_request:
+            return JsonResponse({"following": "false", "message": "Cancelled follow request"}, status=200)
+
+        return JsonResponse({"following": "false", "message": "Not following"}, status=200)
 
 
 def are_friends(fqid_a, fqid_b):
@@ -1644,8 +1773,56 @@ def is_following(fqid_a, fqid_b):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Returns a list of all authors who follow the given author",
-    responses={200: openapi.Response('Followers list'), 403: 'Forbidden', 404: 'Author not found'}
+    operation_description=(
+        "Retrieve the list of authors who follow a given local author.\n\n"
+
+        "**Authentication required:** Must be authenticated as the author whose followers "
+        "are being requested (Django session or HTTP Basic Auth).\n\n"
+
+        "**Use case:** Authenticated author wants to view all followers.\n"
+        "Includes both local and remote authors\n"
+        "Remote authors are fetched from their home node\n\n"
+    ),
+    responses={
+        200: openapi.Response(
+            description="Followers list",
+            examples={
+                "application/json": {
+                    "type": "followers",
+                    "followers": [
+                        {
+                            "type": "author",
+                            "id": "http://nodeaaaa/api/authors/111",
+                            "host": "http://nodeaaaa/api/",
+                            "displayName": "Greg Johnson",
+                            "github": "http://github.com/gjohnson",
+                            "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
+                            "profileDescription": "Example bio",
+                            "web": "http://nodeaaaa/authors/greg"
+                        },
+                        {
+                            "id": "http://remotenode/api/authors/222",
+                            "type": "author",
+                            "error": "Could not fetch remote author"
+                        }
+                    ]
+                }
+            }
+        ),
+        401: openapi.Response(
+            description="Authentication required",
+            examples={"application/json": {"error": "Authentication required"}}
+        ),
+        403: openapi.Response(
+            description="Forbidden",
+            examples={"application/json": {"error": "Forbidden"}}
+        ),
+        404: openapi.Response(
+            description="Author not found",
+            examples={"application/json": {"error": "Author not found"}}
+        )
+    },
+    tags = ["followers"]
 )
 @api_view(['GET'])
 def author_followers(request, author_serial):
@@ -1653,24 +1830,55 @@ def author_followers(request, author_serial):
     GET /api/authors/<serial>/followers
     Returns a list of all authors who follow the given author.
     """
+
+    if not (get_authenticated_author(request)):
+        return JsonResponse({"error" : "Authentication required"}, status = 401)
+    
     author = get_object_or_404(Author, id=author_serial)
 
     if (request.user != author.user):
         return JsonResponse({"error": "Forbidden"}, status = 403)
     
-    follows = Follow.objects.filter(followee_fqid=author.fqid)
+    followee_fqid = get_author_fqid(author, request)
+
+    follows = Follow.objects.filter(
+        Q(followee_id=author.id) | Q(followee_fqid=followee_fqid)
+    ).distinct()
+
     followers_list = []
 
     for f in follows:
-        local_follower = Author.objects.filter(fqid=f.follower_fqid).first()
-        if local_follower:
-            followers_list.append(serialize_author(local_follower, request))
+        if is_local_url(f.follower_fqid, request):
+            try:
+                follower = Author.objects.get(id=f.follower_id)
+                followers_list.append(serialize_author(follower, request))
+            except Author.DoesNotExist:
+                followers_list.append({
+                    "id": f.follower_id,
+                    "type": "author",
+                    "error": "Local author not found"
+                })
         else:
-            # remote author — return minimal object
-            followers_list.append({"type": "author", "id": f.follower_fqid})
+            if not f.follower_fqid:
+                followers_list.append({
+                    "type": "author",
+                    "error": "Missing follower FQID"
+                })
+                continue
+            from app.federation import get_remote_author
+
+            author_json = get_remote_author(f.follower_fqid)
+
+            if author_json:
+                followers_list.append(author_json)
+            else:
+                followers_list.append({
+                    "id": f.follower_fqid,
+                    "type": "author",
+                    "error": "Could not fetch remote author"
+                })
 
     return JsonResponse({"type": "followers", "followers": followers_list})
-
 
 @swagger_auto_schema(
     method='get',

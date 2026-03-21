@@ -3,7 +3,7 @@ Federation helpers: push entries to remote followers, handle inbound entries.
 """
 import base64
 import logging
-from urllib.parse import urlparse
+from urllib.parse import urlparse, quote
 
 import requests
 from django.utils import timezone
@@ -132,3 +132,29 @@ def push_entry_to_remote_followers(entry, request):
         for author_id, _ in follower_list:
             inbox_url = f"{host_clean}/authors/{author_id}/inbox"
             post_to_remote_inbox(node, inbox_url, entry_payload)
+
+def get_remote_author(foreign_author_id):
+
+    try:
+        parsed = urlparse(foreign_author_id)
+        node_base = f"{parsed.scheme}://{parsed.netloc}"
+
+        encoded = quote(foreign_author_id, safe='')
+        url = f"{node_base}/api/authors/{encoded}"
+
+        node = get_node_for_host(node_base)
+        if not node:
+            logger.exception(f"Could not find node for FQID {foreign_author_id}")
+            return False
+        
+        username, password = node.username, node.get_password_for_outbound()
+
+        resp = requests.get(url, headers={"Accept": "application/json"}, auth=(username, password),timeout=5)
+        if resp.status_code in [200, 201]:
+            return resp.json()
+        else:
+            raise False
+
+    except Exception as e:
+        logger.warning(f"Error on GET request on foreign author single api {foreign_author_id}")
+        return False
