@@ -66,3 +66,7 @@ htmlcov/
 *.pem
 *.key
 *.crt
+
+# Playwright
+playwright-report/
+test-results/
