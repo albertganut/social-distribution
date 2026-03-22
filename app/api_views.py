@@ -2290,15 +2290,17 @@ def entry_detail(request, author_serial, entry_serial):
     """
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
-    is_local_author = request.user.is_authenticated and request.user == author.user
-    is_local_user = request.user.is_authenticated
+
+
+    is_local_user = get_authenticated_author(request)
+    is_local_author = request.user == author.user
     is_remote_node = get_authenticated_node(request)
 
+    if (not is_local_user and not is_remote_node):
+        return JsonResponse({"error": "Authentication Required"}, status=401)
+    
     if (is_remote_node and request.method != "GET"):
         return JsonResponse({"error": "Method not allowed"}, status=405)
-
-    if (not is_local_user and not is_remote_node):
-        return JsonResponse({"error": "Forbidden"}, status=403)
 
     # deleted entries are invisible via the API
     if entry.visibility == "DELETED":
@@ -2312,12 +2314,12 @@ def entry_detail(request, author_serial, entry_serial):
             else:
                 # unlisted or public
                 return JsonResponse(serialize_entry(entry, request))
-            
-        if is_local_author:
+
+        elif is_local_author:
             # can always see our own posts
             return JsonResponse(serialize_entry(entry, request))
         
-        if is_local_user:
+        elif is_local_user:
             if entry.visibility == "FRIENDS":
                 if are_friends(request.user.author.fqid, author.fqid):
                     return JsonResponse(serialize_entry(entry, request))
@@ -2329,24 +2331,51 @@ def entry_detail(request, author_serial, entry_serial):
 
         return JsonResponse({"error": "Forbidden"}, status=403)
 
-    if not is_local_author:
-        return JsonResponse({"error": "Forbidden: you can only modify your own entries"}, status=403)
-
     if request.method == "PUT":
+        if not is_local_author:
+            return JsonResponse({"error": "Forbidden: you can only modify your own entries"}, status=403)
+        
         data = request.data if hasattr(request, 'data') else json.loads(request.body or '{}')
         if not isinstance(data, dict):
             data = dict(data) if data else {}
 
+        VALID_VISIBILITY = dict(Entry.VISIBILITY_CHOICES)
+        VALID_CONTENT_TYPES = dict(Entry.CONTENT_TYPES)
+
+        if "visibility" in data:
+            if data["visibility"] not in VALID_VISIBILITY:
+                return JsonResponse({"error": f"Invalid visibility value. Must be one of: {list(VALID_VISIBILITY.keys())}"}, status=400)
+
+        if "contentType" in data:
+            if data["contentType"] not in VALID_CONTENT_TYPES:
+                return JsonResponse({"error": f"Invalid content type value. Must be one of: {list(VALID_CONTENT_TYPES.keys())}"}, status=400)
+
+        if data.get("visibility") == "DELETED":
+            return JsonResponse({"error": f"Use DELETE method to delete a post"}, status=400)
+        
         # update allowed fields; ignore read-only fields like id, author, published
-        entry.title = data.get("title", entry.title)
-        entry.description = data.get("description", entry.description)
-        entry.content = data.get("content", entry.content)
-        entry.content_type = data.get("contentType", entry.content_type)
-        entry.visibility = data.get("visibility", entry.visibility)
+        if "title" in data:
+            entry.title = data["title"]
+
+        if "description" in data:
+            entry.description = data["description"]
+
+        if "content" in data:
+            entry.content = data["content"]
+
+        if "contentType" in data:
+            entry.content_type = data["contentType"]
+
+        if "visibility" in data:
+            entry.visibility = data["visibility"]
+
         entry.save()
         return JsonResponse(serialize_entry(entry, request))
 
     if request.method == "DELETE":
+        if not is_local_author:
+            return JsonResponse({"error": "Forbidden: you can only delete your own entries"}, status=403)
+        
         entry.visibility = "DELETED"
         entry.save()
         return JsonResponse({"message": "Entry deleted"}, status=200)
