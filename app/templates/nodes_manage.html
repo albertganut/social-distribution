@@ -144,7 +144,7 @@
                                 <td>{{ node.username }}</td>
                                 <td>
                                     <a href="{% url 'node_edit' node.pk %}" class="btn btn-outline btn-sm">Edit</a>
-                                    <form method="post" action="{% url 'nodes_manage' %}" style="display: inline;" onsubmit="return confirm('Remove this node connection?');">
+                                    <form method="post" action="{% url 'nodes_manage' %}" style="display: inline;" onsubmit="return confirm('Remove this node connection and unlink followers?');">
                                         {% csrf_token %}
                                         <input type="hidden" name="action" value="delete">
                                         <input type="hidden" name="node_id" value="{{ node.pk }}">

@@ -6,3 +6,4 @@ requests>=2.28.0
 djangorestframework>=3.15
 drf-yasg>=1.21.0
 cryptography>=41.0.0
+playwright

@@ -1,7 +1,7 @@
 from django.test import TestCase
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
-from app.models import Follow
+from app.models import Node, Follow
 from urllib.parse import quote
 
 class FollowingAPITest(TestCase):
@@ -108,3 +108,46 @@ class FollowingAPITest(TestCase):
         url = f"/api/authors/{self.author1.id}/following/{self.author2.fqid}"
         response = self.client.delete(url)
         self.assertIn(response.status_code, [401, 403])
+
+    def test_delete_node_unlinks_related_follows(self):
+        """Deleting a node should remove only follows related to that node."""
+        self.client.login(username="staff", password="pass")
+
+        node = Node.objects.create(
+            host="http://example.com",
+            username="admin",
+            password="pass123"
+        )
+
+        # Follows related to the node (should be deleted)
+        f1 = Follow.objects.create(
+            follower_fqid="http://example.com/user1",
+            followee_fqid="http://other.com/user2"
+        )
+        f2 = Follow.objects.create(
+            follower_fqid="http://other.com/user3",
+            followee_fqid="http://example.com/user4"
+        )
+
+        # Unrelated follow (should remain)
+        f3 = Follow.objects.create(
+            follower_fqid="http://another.com/user5",
+            followee_fqid="http://yetanother.com/user6"
+        )
+
+        response = self.client.post(self.url, {
+            "action": "delete",
+            "node_id": node.id
+        })
+
+        # Node should be deleted
+        self.assertFalse(Node.objects.filter(id=node.id).exists())
+
+        # Related follows should be deleted
+        self.assertFalse(Follow.objects.filter(id=f1.id).exists())
+        self.assertFalse(Follow.objects.filter(id=f2.id).exists())
+
+        # Unrelated follow should still exist
+        self.assertTrue(Follow.objects.filter(id=f3.id).exists())
+
+        self.assertRedirects(response, self.url)

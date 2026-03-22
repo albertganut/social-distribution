@@ -508,9 +508,19 @@ def nodes_manage_view(request):
             node_id = request.POST.get("node_id")
             try:
                 node = Node.objects.get(pk=node_id)
+                host_base = node.host.rstrip("/")
+                follow_qs = Follow.objects.filter(
+                    Q(follower_fqid__startswith=host_base) |    # To also remove follows where the remote node is the follower
+                    Q(followee_fqid__startswith=host_base)
+                )
+
+                removed = follow_qs.count()
+                follow_qs.delete()
                 node.delete()
-                messages.success(request, f"Removed node {node.host}")
+
+                messages.success(request, f"Removed node {node.host} and {removed} follow relations.")
                 return redirect("nodes_manage")
+                
             except Node.DoesNotExist:
                 messages.warning(request, "Node was already removed.")
                 return redirect("nodes_manage")
