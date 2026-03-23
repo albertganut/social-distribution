@@ -1,7 +1,7 @@
 # Add NodeBasicAuthentication for DRF
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "app.node_auth_backend.NodeBasicAuthentication",
+        # "app.node_auth_backend.NodeBasicAuthentication",
         "rest_framework.authentication.SessionAuthentication",
         "rest_framework.authentication.BasicAuthentication",
     ]
