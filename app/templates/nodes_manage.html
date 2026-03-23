@@ -134,6 +134,7 @@
                             <tr>
                                 <th>Host URL</th>
                                 <th>Username</th>
+                                <th>Status</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
@@ -143,8 +144,21 @@
                                 <td><code style="font-size: 0.85em;">{{ node.host }}</code></td>
                                 <td>{{ node.username }}</td>
                                 <td>
+                                    {% if node.is_active %}
+                                    <span class="card-count-badge" style="background: #dcfce7; color: #166534;">Enabled</span>
+                                    {% else %}
+                                    <span class="card-count-badge" style="background: #fee2e2; color: #991b1b;">Disabled</span>
+                                    {% endif %}
+                                </td>
+                                <td>
                                     <a href="{% url 'node_edit' node.pk %}" class="btn btn-outline btn-sm">Edit</a>
-                                    <form method="post" action="{% url 'nodes_manage' %}" style="display: inline;" onsubmit="return confirm('Remove this node connection and unlink followers?');">
+                                    <form method="post" action="{% url 'nodes_manage' %}" style="display: inline;" onsubmit="return confirm('{% if node.is_active %}Disable{% else %}Enable{% endif %} this node connection?');">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="{% if node.is_active %}disable{% else %}enable{% endif %}">
+                                        <input type="hidden" name="node_id" value="{{ node.pk }}">
+                                        <button type="submit" class="btn btn-outline btn-sm">{% if node.is_active %}Disable{% else %}Enable{% endif %}</button>
+                                    </form>
+                                    <form method="post" action="{% url 'nodes_manage' %}" style="display: inline;" onsubmit="return confirm('Remove this node connection?');">
                                         {% csrf_token %}
                                         <input type="hidden" name="action" value="delete">
                                         <input type="hidden" name="node_id" value="{{ node.pk }}">
