@@ -238,6 +238,7 @@ class Node(models.Model):
     username = models.CharField(max_length=100)
     password_hash = models.CharField(max_length=255, blank=True, null=True)
     password_encrypted = models.TextField(blank=True, null=True, help_text="Encrypted password for outbound auth")
+    is_active = models.BooleanField(default=True, help_text="If False, node-to-node communication is disabled.")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def set_password(self, raw_password):
