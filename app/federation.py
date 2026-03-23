@@ -107,10 +107,20 @@ def push_entry_to_remote_followers(entry, request):
     follower_fqids = set(
         Follow.objects.filter(followee_fqid=author_fqid).values_list("follower_fqid", flat=True)
     )
+    follower_fqids.discard(None)
+
+    if entry.visibility == "FRIENDS":
+        following_fqids = set(
+            Follow.objects.filter(follower_fqid=author_fqid).values_list("followee_fqid", flat=True)
+        )
+        following_fqids.discard(None)
+        recipient_fqids = follower_fqids & following_fqids
+    else:
+        recipient_fqids = follower_fqids
 
     # Group by remote host
     host_to_follower_ids = {}
-    for fqid in follower_fqids:
+    for fqid in recipient_fqids:
         if not fqid:
             continue
         parsed = urlparse(fqid)

@@ -2,8 +2,11 @@ from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
-from app.models import Node, Follow, FollowRequest2
+from app.models import Author, Node, Follow, FollowRequest2
 from urllib.parse import quote
+from unittest.mock import patch
+
+from app.api_views import handle_inbox_follow, serialize_follow_request
 
 class FollowingAPITest(TestCase):
     def setUp(self):
@@ -60,6 +63,55 @@ class FollowingAPITest(TestCase):
             Follow.objects.filter(
                 follower_fqid=self.author1.fqid,
                 followee_fqid=self.author2.fqid,
+            ).exists()
+        )
+
+    def test_serialize_follow_request_uses_json_objects(self):
+        requester = {"type": "author", "id": self.author1.fqid}
+        requestee = {"type": "author", "id": self.author2.fqid}
+
+        payload = serialize_follow_request(requester, requestee)
+
+        self.assertEqual(payload["actor"], requester)
+        self.assertEqual(payload["object"], requestee)
+
+    @patch("app.api_views.post_to_remote_inbox", return_value=True)
+    def test_remote_follow_posts_to_remote_author_inbox(self, mock_post):
+        self.client.login(username="user1", password="password1")
+        Node.objects.create(host="http://remote.example/api/", username="remote-node")
+
+        foreign_fqid = "http://remote.example/api/authors/abc123"
+        url = f"/api/authors/{self.author1.id}/following/{quote(foreign_fqid, safe='')}"
+
+        response = self.client.put(url)
+
+        self.assertEqual(response.status_code, 200)
+        _, called_url, called_payload = mock_post.call_args[0]
+        self.assertEqual(called_url, "http://remote.example/api/authors/abc123/inbox")
+        self.assertEqual(called_payload["actor"]["id"], self.author1.fqid)
+        self.assertEqual(called_payload["object"]["id"], foreign_fqid)
+
+    def test_handle_inbox_follow_accepts_actor_string(self):
+        remote_author = Author.objects.create(
+            username="remote-target",
+            host="http://remote.example/api/",
+            fqid="http://remote.example/api/authors/target",
+        )
+
+        handle_inbox_follow(
+            remote_author,
+            {
+                "type": "follow",
+                "actor": "http://elsewhere.example/api/authors/follower-1",
+                "object": {"id": remote_author.fqid},
+            },
+            None,
+        )
+
+        self.assertTrue(
+            Follow.objects.filter(
+                follower_fqid="http://elsewhere.example/api/authors/follower-1",
+                followee_fqid=remote_author.fqid,
             ).exists()
         )
 

@@ -97,3 +97,39 @@ class NodeDisableBehaviorTests(TestCase):
             push_entry_to_remote_followers(entry, request)
 
         mocked_post_to_remote_inbox.assert_not_called()
+
+    def test_push_to_remote_followers_friends_only_sends_to_mutuals(self):
+        author = Author.objects.create(
+            username="local-author-friends",
+            host="http://testserver/api/",
+        )
+        entry = Entry.objects.create(
+            author=author,
+            title="friends post",
+            content="private",
+            visibility="FRIENDS",
+        )
+
+        mutual_friend_fqid = "https://friends-node.example/api/authors/mutual-friend"
+        follower_only_fqid = "https://friends-node.example/api/authors/follower-only"
+
+        Follow.objects.create(follower_fqid=mutual_friend_fqid, followee_fqid=author.fqid)
+        Follow.objects.create(follower_fqid=follower_only_fqid, followee_fqid=author.fqid)
+        Follow.objects.create(follower_fqid=author.fqid, followee_fqid=mutual_friend_fqid)
+
+        node = Node.objects.create(
+            host="https://friends-node.example/api/",
+            username="friends-node",
+            is_active=True,
+        )
+        node.set_password("secret")
+
+        request = self.factory.get("/")
+
+        with patch("app.federation.post_to_remote_inbox") as mocked_post_to_remote_inbox:
+            push_entry_to_remote_followers(entry, request)
+
+        self.assertEqual(mocked_post_to_remote_inbox.call_count, 1)
+        _, inbox_url, payload = mocked_post_to_remote_inbox.call_args[0]
+        self.assertEqual(inbox_url, "https://friends-node.example/api/authors/mutual-friend/inbox")
+        self.assertEqual(payload["visibility"], "FRIENDS")

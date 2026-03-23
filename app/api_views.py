@@ -14,7 +14,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from .models import Author, Entry, Comment, Like, Follow, Node, FollowRequest2
-from urllib.parse import unquote, quote
+from urllib.parse import unquote
 from rest_framework.decorators import api_view
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
@@ -120,8 +120,8 @@ def serialize_follow_request(requester, requestee):
     return {
         "type": "follow",
         "summary": "actor wants to follow object",
-        "actor": {requester},
-        "object": {requestee}
+        "actor": requester,
+        "object": requestee
     }
 
 def serialize_author(author, request, for_remote=False):
@@ -719,7 +719,12 @@ def handle_inbox_follow(author, follow_obj, request):
     """Handle incoming follow request in inbox"""
 
     follower_obj = follow_obj.get("actor", {}) # "actor" field contains the follower's author object
-    follower_fqid = follower_obj.get("id")
+    if isinstance(follower_obj, dict):
+        follower_fqid = follower_obj.get("id")
+    elif isinstance(follower_obj, str):
+        follower_fqid = follower_obj.strip()
+    else:
+        follower_fqid = None
     followee_fqid = author.fqid
 
     if not follower_fqid or not followee_fqid:
@@ -1838,9 +1843,13 @@ def author_following_user(request, author_serial, foreign_author_fqid):
             node_base = f"{parsed.scheme}://{parsed.netloc}"
 
             node = get_node_for_host(node_base)
-            encoded = quote(foreign_author_fqid)
+            path_parts = parsed.path.rstrip("/").split("/")
+            try:
+                remote_author_id = path_parts[path_parts.index("authors") + 1]
+            except (ValueError, IndexError):
+                return JsonResponse({"following": False, "message": "Invalid remote author FQID"}, status=400)
 
-            url = f"{node_base}/api/authors/{encoded}/inbox"
+            url = f"{node_base}/api/authors/{remote_author_id}/inbox"
 
             resp = post_to_remote_inbox(node, url, payload)
 
