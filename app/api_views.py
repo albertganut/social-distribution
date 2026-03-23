@@ -2445,11 +2445,29 @@ def entry_detail(request, author_serial, entry_serial):
         if "description" in data:
             entry.description = data["description"]
 
-        if "content" in data:
-            entry.content = data["content"]
+        incoming_content_type = data.get("contentType")
+        incoming_content = data.get("content") if "content" in data else None
+        is_image_update = incoming_content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG)
 
-        if "contentType" in data:
-            entry.content_type = data["contentType"]
+        # Keep PUT behavior consistent with POST:
+        # image contentType expects base64 payload in `content`, decoded to image_upload.
+        if is_image_update:
+            if not incoming_content:
+                return JsonResponse({"error": "Image updates require base64 data in `content`."}, status=400)
+            try:
+                raw = base64.b64decode(incoming_content)
+                from django.core.files.base import ContentFile
+                ext = "png" if "png" in incoming_content_type else "jpg"
+                entry.image_upload.save(f"api_{entry.uuid}.{ext}", ContentFile(raw), save=False)
+                entry.content = ""
+                entry.content_type = incoming_content_type
+            except Exception:
+                return JsonResponse({"error": "Invalid base64 image payload."}, status=400)
+        else:
+            if "content" in data:
+                entry.content = data["content"]
+            if "contentType" in data:
+                entry.content_type = data["contentType"]
 
         if "visibility" in data:
             entry.visibility = data["visibility"]

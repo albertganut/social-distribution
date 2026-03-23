@@ -814,12 +814,19 @@ def edit_entry_view(request, pk):
         if form.is_valid():
             entry = form.save(commit=False)
             entry.save()
-            # Unified new_images: first replaces image_upload, rest append to EntryImage
+            # Unified new_images:
+            # if no primary image yet, first becomes image_upload
+            # otherwise append all new images as EntryImage (dont overwrite existing primary image)
             new_images = request.FILES.getlist('new_images')
             if new_images:
-                entry.image_upload = new_images[0]
-                entry.save(update_fields=['image_upload'])
-                for idx, f in enumerate(new_images[1:]):
+                if not entry.image_upload:
+                    entry.image_upload = new_images[0]
+                    entry.save(update_fields=['image_upload'])
+                    images_to_append = new_images[1:]
+                else:
+                    images_to_append = new_images
+
+                for idx, f in enumerate(images_to_append):
                     EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
             else:
                 # Legacy: image_upload replace + additional_images append
