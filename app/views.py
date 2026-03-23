@@ -520,6 +520,23 @@ def nodes_manage_view(request):
             except Node.DoesNotExist:
                 messages.warning(request, "Node was already removed.")
                 return redirect("nodes_manage")
+        elif action in ("disable", "enable"):
+            node_id = request.POST.get("node_id")
+            # try to find the node and update its is_active status
+            # if not found, show warning
+            try:
+                node = Node.objects.get(pk=node_id)
+                node.is_active = (action == "enable")
+                node.save(update_fields=["is_active"])
+                if node.is_active:
+                    state = "enabled"
+                else:
+                    state = "disabled"
+                messages.success(request, f"Node {node.host} {state}.")
+                return redirect("nodes_manage")
+            except Node.DoesNotExist:
+                messages.warning(request, "Node not found.")
+                return redirect("nodes_manage")
 
     return render(request, "nodes_manage.html", {"nodes": nodes, "form": form})
 
