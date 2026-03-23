@@ -1,8 +1,12 @@
 from django.test import TestCase
+from django.urls import reverse
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
-from app.models import Node, Follow
+from app.models import Author, Node, Follow, FollowRequest2
 from urllib.parse import quote
+from unittest.mock import patch
+
+from app.api_views import handle_inbox_follow, serialize_follow_request
 
 class FollowingAPITest(TestCase):
     def setUp(self):
@@ -22,6 +26,7 @@ class FollowingAPITest(TestCase):
         self.author1.save()
         self.author2.save()
 
+        self.url = reverse("nodes_manage")
 
     def test_need_authentication(self):
         response = self.client.get(f"/api/authors/{self.author1.id}/following")
@@ -43,16 +48,72 @@ class FollowingAPITest(TestCase):
 
 
     def test_put_following_creates_follow(self):
+        """Local follow creates a pending FollowRequest2 until the followee accepts."""
         self.client.login(username="user1", password="password1")
         url = f"/api/authors/{self.author1.id}/following/{self.author2.fqid}"
         response = self.client.put(url)
         self.assertEqual(response.status_code, 200)
 
-        follow = Follow.objects.filter(
-            follower_fqid=self.author1.fqid,
-            followee_fqid=self.author2.fqid
+        fr = FollowRequest2.objects.filter(
+            requester_fqid=self.author1.fqid,
+            requestee_fqid=self.author2.fqid,
         ).first()
-        self.assertIsNotNone(follow)
+        self.assertIsNotNone(fr)
+        self.assertFalse(
+            Follow.objects.filter(
+                follower_fqid=self.author1.fqid,
+                followee_fqid=self.author2.fqid,
+            ).exists()
+        )
+
+    def test_serialize_follow_request_uses_json_objects(self):
+        requester = {"type": "author", "id": self.author1.fqid}
+        requestee = {"type": "author", "id": self.author2.fqid}
+
+        payload = serialize_follow_request(requester, requestee)
+
+        self.assertEqual(payload["actor"], requester)
+        self.assertEqual(payload["object"], requestee)
+
+    @patch("app.api_views.post_to_remote_inbox", return_value=True)
+    def test_remote_follow_posts_to_remote_author_inbox(self, mock_post):
+        self.client.login(username="user1", password="password1")
+        Node.objects.create(host="http://remote.example/api/", username="remote-node")
+
+        foreign_fqid = "http://remote.example/api/authors/abc123"
+        url = f"/api/authors/{self.author1.id}/following/{quote(foreign_fqid, safe='')}"
+
+        response = self.client.put(url)
+
+        self.assertEqual(response.status_code, 200)
+        _, called_url, called_payload = mock_post.call_args[0]
+        self.assertEqual(called_url, "http://remote.example/api/authors/abc123/inbox")
+        self.assertEqual(called_payload["actor"]["id"], self.author1.fqid)
+        self.assertEqual(called_payload["object"]["id"], foreign_fqid)
+
+    def test_handle_inbox_follow_accepts_actor_string(self):
+        remote_author = Author.objects.create(
+            username="remote-target",
+            host="http://remote.example/api/",
+            fqid="http://remote.example/api/authors/target",
+        )
+
+        handle_inbox_follow(
+            remote_author,
+            {
+                "type": "follow",
+                "actor": "http://elsewhere.example/api/authors/follower-1",
+                "object": {"id": remote_author.fqid},
+            },
+            None,
+        )
+
+        self.assertTrue(
+            Follow.objects.filter(
+                follower_fqid="http://elsewhere.example/api/authors/follower-1",
+                followee_fqid=remote_author.fqid,
+            ).exists()
+        )
 
     def test_get_following_after_put(self):
         Follow.objects.create(
@@ -73,7 +134,7 @@ class FollowingAPITest(TestCase):
         url = f"/api/authors/{self.author1.id}/following/{self.author2.fqid}"
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["following"], "false")
+        self.assertIs(response.json()["following"], False)
 
         Follow.objects.create(
             follower_id=self.author1.id,
@@ -81,7 +142,7 @@ class FollowingAPITest(TestCase):
             followee_fqid=self.author2.fqid
         )
         response = self.client.get(url)
-        self.assertEqual(response.json()["following"], "true")
+        self.assertIs(response.json()["following"], True)
 
     def test_delete_following(self):
         Follow.objects.create(
@@ -111,13 +172,12 @@ class FollowingAPITest(TestCase):
 
     def test_delete_node_unlinks_related_follows(self):
         """Deleting a node should remove only follows related to that node."""
+        User.objects.create_user(username="staff", password="pass", is_staff=True)
         self.client.login(username="staff", password="pass")
 
-        node = Node.objects.create(
-            host="http://example.com",
-            username="admin",
-            password="pass123"
-        )
+        # Host must prefix follow FQIDs used below (views match startswith node.host)
+        node = Node.objects.create(host="http://example.com", username="admin")
+        node.set_password("pass123")
 
         # Follows related to the node (should be deleted)
         f1 = Follow.objects.create(

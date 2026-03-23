@@ -35,6 +35,11 @@
             </div>
 
             <div class="card" style="max-width: 560px;">
+                <p class="node-status-note">
+                    Current status:
+                    <strong>{% if node.is_active %}Enabled{% else %}Disabled{% endif %}</strong>
+                    (toggle from the Remote Nodes list page)
+                </p>
                 <form method="post">
                     {% csrf_token %}
                     {% if form.non_field_errors %}

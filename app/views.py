@@ -55,12 +55,8 @@ def create_entry(request):
                 for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
                     EntryImage.objects.create(entry=entry, image=f, order=idx)
             # Push to remote followers (federation)
-            try:
-                from app.federation import push_entry_to_remote_followers
-                push_entry_to_remote_followers(entry, request)
-            except Exception as e:
-                import logging
-                logging.getLogger(__name__).exception("Federation push failed for entry %s: %s", entry.uuid, e)
+            from app.federation import try_push_entry_to_remote_followers
+            try_push_entry_to_remote_followers(entry, request)
             return redirect('stream')
     else:
         form = EntryForm()
@@ -524,6 +520,23 @@ def nodes_manage_view(request):
             except Node.DoesNotExist:
                 messages.warning(request, "Node was already removed.")
                 return redirect("nodes_manage")
+        elif action in ("disable", "enable"):
+            node_id = request.POST.get("node_id")
+            # try to find the node and update its is_active status
+            # if not found, show warning
+            try:
+                node = Node.objects.get(pk=node_id)
+                node.is_active = (action == "enable")
+                node.save(update_fields=["is_active"])
+                if node.is_active:
+                    state = "enabled"
+                else:
+                    state = "disabled"
+                messages.success(request, f"Node {node.host} {state}.")
+                return redirect("nodes_manage")
+            except Node.DoesNotExist:
+                messages.warning(request, "Node not found.")
+                return redirect("nodes_manage")
 
     return render(request, "nodes_manage.html", {"nodes": nodes, "form": form})
 
@@ -676,6 +689,8 @@ def delete_entry_view(request, pk):
 
     entry.visibility = "DELETED"
     entry.save()
+    from app.federation import try_push_entry_to_remote_followers
+    try_push_entry_to_remote_followers(entry, request)
     return redirect("author_profile", author_serial=entry.author.id)
 
 # Story #36 + #38: Authors can send follow requests to local authors
@@ -799,18 +814,27 @@ def edit_entry_view(request, pk):
         if form.is_valid():
             entry = form.save(commit=False)
             entry.save()
-            # Unified new_images: first replaces image_upload, rest append to EntryImage
+            # Unified new_images:
+            # if no primary image yet, first becomes image_upload
+            # otherwise append all new images as EntryImage (dont overwrite existing primary image)
             new_images = request.FILES.getlist('new_images')
             if new_images:
-                entry.image_upload = new_images[0]
-                entry.save(update_fields=['image_upload'])
-                for idx, f in enumerate(new_images[1:]):
+                if not entry.image_upload:
+                    entry.image_upload = new_images[0]
+                    entry.save(update_fields=['image_upload'])
+                    images_to_append = new_images[1:]
+                else:
+                    images_to_append = new_images
+
+                for idx, f in enumerate(images_to_append):
                     EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
             else:
                 # Legacy: image_upload replace + additional_images append
                 add_images = request.FILES.getlist('additional_images', [])
                 for idx, f in enumerate(add_images):
                     EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
+            from app.federation import try_push_entry_to_remote_followers
+            try_push_entry_to_remote_followers(entry, request)
             return redirect("entry_detail", pk=entry.uuid)
     else:
         form = EntryForm(instance=entry)

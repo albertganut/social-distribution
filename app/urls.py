@@ -129,4 +129,7 @@ urlpatterns = [
     ### IMAGE ENTRIES
 
     ### COMMENTS API
+
+    # SINGLE AUTHOR API by FQID (must stay after nested /api/authors/... routes)
+    re_path(r'^api/authors/(?P<author_identifier>.+)/$', api_views.author_detail, name='author_detail_fqid'),
 ]

@@ -77,7 +77,7 @@ class Entry(models.Model):
         # Auto-generate fqid if not set and author has host (needed for federation)
         if not self.fqid and self.author and self.author.host:
             base = self.author.host.rstrip("/") + "/"
-            self.fqid = f"{base}authors/{self.author.id}/posts/{self.uuid}"
+            self.fqid = f"{base}authors/{self.author.id}/entries/{self.uuid}"
         
         super().save(*args, **kwargs)
 
@@ -129,6 +129,15 @@ class Comment(models.Model):
     
     # Entry FQID - stores the FQID of the entry being commented on
     entry_fqid = models.URLField(max_length=500, db_index=True, help_text="FQID of the entry being commented on")
+    entry_fqid_ref = models.ForeignKey(
+        Entry,
+        to_field='fqid',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='comments_by_fqid',
+        help_text="DB-level relation to Entry via entry_fqid",
+    )
     entry_local = models.ForeignKey(Entry, on_delete=models.CASCADE, null=True, blank=True, related_name='comments', help_text="Local entry reference if entry exists locally")
     # Parent comment for nested replies (null = top-level comment on entry)
     parent = models.ForeignKey('self', null=True, blank=True, on_delete=models.CASCADE, related_name='replies')
@@ -146,7 +155,8 @@ class Comment(models.Model):
             # Generate UUID for comment
             import uuid as uuid_lib
             comment_uuid = uuid_lib.uuid4()
-            self.id = f"{base}authors/{self.entry_local.author.id}/posts/{self.entry_local.uuid}/comments/{comment_uuid}"
+            # Use /commented/ endpoint pattern for comment FQID (spec compliance)
+            self.id = f"{base}authors/{self.entry_local.author.id}/commented/{comment_uuid}"
         super().save(*args, **kwargs)
     
     def __str__(self):
@@ -160,6 +170,24 @@ class Like(models.Model):
     author_fqid = models.URLField(max_length=500, null=True, blank=True)
     author_object = models.JSONField(null=True, blank=True)
     object = models.URLField(max_length=500, db_index=True, help_text="FQID of what was liked (entry or comment)")
+    object_entry_ref = models.ForeignKey(
+        Entry,
+        to_field='fqid',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='likes_by_fqid',
+        help_text="DB-level relation to liked Entry via object FQID",
+    )
+    object_comment_ref = models.ForeignKey(
+        Comment,
+        to_field='id',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='likes_by_fqid',
+        help_text="DB-level relation to liked Comment via object FQID",
+    )
     published = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
@@ -238,6 +266,7 @@ class Node(models.Model):
     username = models.CharField(max_length=100)
     password_hash = models.CharField(max_length=255, blank=True, null=True)
     password_encrypted = models.TextField(blank=True, null=True, help_text="Encrypted password for outbound auth")
+    is_active = models.BooleanField(default=True, help_text="If False, node-to-node communication is disabled.")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def set_password(self, raw_password):

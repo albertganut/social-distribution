@@ -15,6 +15,7 @@ build/
 venv/
 env/
 .env/
+.env
 .env.*
 
 # Django specific
@@ -45,7 +46,6 @@ instance/
 *.log
 *.cache
 .venv/
-Procfile
 runtime.txt
 *.bak
 *.swp

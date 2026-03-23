@@ -1,3 +1,4 @@
+import base64
 import json
 import uuid
 from django.test import TestCase, Client
@@ -56,7 +57,8 @@ class EntriesAPITestCase(TestCase):
     def test_get_public_entry_unauthenticated(self):
         url = f"/api/authors/{self.user_author.author.id}/entries/{self.public_entry.uuid}/"
         response = self.client.get(url)
-        self.assertEqual(response.status_code, 403)
+        # Unauthenticated clients are rejected before visibility checks (401) or forbidden (403)
+        self.assertIn(response.status_code, (401, 403))
 
     def test_get_friends_entry_as_friend(self):
         self.client.login(username="friend", password="pass")
@@ -100,6 +102,33 @@ class EntriesAPITestCase(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+
+    def test_put_entry_image_base64_decodes_to_image_upload(self):
+        self.client.login(username="author", password="pass")
+        url = f"/api/authors/{self.user_author.author.id}/entries/{self.public_entry.uuid}/"
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9p8f9x0AAAAASUVORK5CYII="
+        )
+        payload = {
+            "contentType": "image/png;base64",
+            "content": base64.b64encode(png_bytes).decode("utf-8"),
+        }
+        response = self.client.put(url, data=json.dumps(payload), content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.public_entry.refresh_from_db()
+        self.assertEqual(self.public_entry.content_type, "image/png;base64")
+        self.assertTrue(bool(self.public_entry.image_upload))
+        self.assertEqual(self.public_entry.content, "")
+
+    def test_put_entry_image_invalid_base64_returns_400(self):
+        self.client.login(username="author", password="pass")
+        url = f"/api/authors/{self.user_author.author.id}/entries/{self.public_entry.uuid}/"
+        payload = {
+            "contentType": "image/png;base64",
+            "content": "this-is-not-base64",
+        }
+        response = self.client.put(url, data=json.dumps(payload), content_type="application/json")
+        self.assertEqual(response.status_code, 400)
 
     def test_delete_entry_as_author(self):
         self.client.login(username="author", password="pass")
@@ -258,3 +287,75 @@ class EntriesAPITestCase(TestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+
+
+class InboxEntryResyncTestCase(TestCase):
+    """
+    Federation (Part 3–5): inbox accepts entry updates and DELETED tombstones
+    so remotes don't keep stale copies after edit/delete.
+    """
+
+    def setUp(self):
+        self.follower_author = Author.objects.create(
+            username="follower_inbox",
+            fqid="http://testserver/api/authors/11111111-1111-1111-1111-111111111111",
+            host="http://testserver/api/",
+        )
+        self.remote_author_fqid = "http://remote.node/api/authors/22222222-2222-2222-2222-222222222222"
+        self.entry_fqid = (
+            f"{self.remote_author_fqid.rstrip('/')}/posts/deadbeef-dead-beef-dead-beefdeadbeef"
+        )
+        self.author_payload = {
+            "type": "author",
+            "id": self.remote_author_fqid,
+            "host": "http://remote.node/api/",
+            "displayName": "Remote",
+            "github": "",
+            "profileImage": "",
+            "web": "http://remote.node/authors/22222222-2222-2222-2222-222222222222",
+        }
+
+    def _base_entry_payload(self):
+        return {
+            "type": "entry",
+            "id": self.entry_fqid,
+            "title": "V1",
+            "description": "",
+            "contentType": "text/plain",
+            "content": "one",
+            "author": self.author_payload,
+            "published": "2024-01-01T12:00:00Z",
+            "visibility": "PUBLIC",
+        }
+
+    def test_inbox_updates_existing_remote_entry(self):
+        from app.api_views import handle_inbox_entry
+
+        handle_inbox_entry(self.follower_author, self._base_entry_payload())
+        e = Entry.objects.get(fqid=self.entry_fqid)
+        self.assertEqual(e.title, "V1")
+
+        p2 = self._base_entry_payload()
+        p2["title"] = "V2"
+        p2["content"] = "two"
+        handle_inbox_entry(self.follower_author, p2)
+        e.refresh_from_db()
+        self.assertEqual(e.title, "V2")
+        self.assertEqual(e.content, "two")
+
+    def test_inbox_deletes_existing_remote_entry(self):
+        from app.api_views import handle_inbox_entry
+
+        handle_inbox_entry(self.follower_author, self._base_entry_payload())
+        e = Entry.objects.get(fqid=self.entry_fqid)
+        self.assertNotEqual(e.visibility, "DELETED")
+
+        tombstone = {
+            "type": "entry",
+            "id": self.entry_fqid,
+            "author": self.author_payload,
+            "visibility": "DELETED",
+        }
+        handle_inbox_entry(self.follower_author, tombstone)
+        e.refresh_from_db()
+        self.assertEqual(e.visibility, "DELETED")

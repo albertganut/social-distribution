@@ -12,15 +12,11 @@ drf-yasg==1.21.15
 gunicorn==25.1.0
 idna==3.11
 inflection==0.5.1
-iniconfig==2.3.0
 packaging==26.0
 pillow==12.1.1
-pluggy==1.6.0
 psycopg2-binary==2.9.11
 pycparser==3.0
-Pygments==2.19.2
-pytest==9.0.2
-pytz==2026.1.post1
+pytz==2025.2
 PyYAML==6.0.3
 requests==2.32.5
 sqlparse==0.5.5
@@ -28,3 +24,8 @@ uritemplate==4.2.0
 urllib3==2.6.3
 webencodings==0.5.1
 whitenoise==6.12.0
+
+gunicorn
+whitenoise
+dj-database-url
+psycopg2-binary

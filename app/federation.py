@@ -6,6 +6,7 @@ import logging
 from urllib.parse import urlparse, quote
 
 import requests
+from django.conf import settings
 from django.utils import timezone
 
 from .models import Author, Entry, Node
@@ -32,18 +33,18 @@ def get_node_for_host(host_base: str):
     host_base: e.g. https://other-node.com/api/
     """
     normalized = _normalize_host(host_base)
-    # Try exact match first
-    node = Node.objects.filter(host=normalized).first()
+    # try exact match first
+    node = Node.objects.filter(host=normalized, is_active=True).first()
     if node:
         return node
-    # Try without trailing slash
-    node = Node.objects.filter(host=normalized.rstrip("/")).first()
+    # try without trailing slash
+    node = Node.objects.filter(host=normalized.rstrip("/"), is_active=True).first()
     if node:
         return node
-    # Try with /api/ appended if missing
+    # try with /api/ appended if missing
     if not normalized.endswith("/api/") and not normalized.endswith("/api"):
         alt = normalized.rstrip("/") + "/api/"
-        node = Node.objects.filter(host=alt).first()
+        node = Node.objects.filter(host=alt, is_active=True).first()
         if node:
             return node
     return None
@@ -55,17 +56,21 @@ def post_to_remote_inbox(node: Node, inbox_url: str, payload: dict) -> bool:
     Returns True if 200/201, False otherwise.
     Logs failures for debugging.
     """
+    if not node:
+        logger.warning("post_to_remote_inbox: no Node configured, skipping %s", inbox_url)
+        return False
     password = node.get_password_for_outbound()
     if not password:
         logger.warning("Node %s: no outbound password configured, skipping push", node.host)
         return False
     try:
+        timeout = getattr(settings, "FEDERATION_INBOX_TIMEOUT", 15)
         response = requests.post(
             inbox_url,
             json=payload,
             headers={"Content-Type": "application/json"},
             auth=(node.username, password),
-            timeout=15,
+            timeout=timeout,
         )
         if response.status_code in (200, 201):
             return True
@@ -88,8 +93,8 @@ def post_to_remote_inbox(node: Node, inbox_url: str, payload: dict) -> bool:
 
 def push_entry_to_remote_followers(entry, request):
     """
-    Push an entry to followers on remote nodes.
-    Called after entry creation (web or API).
+    Push current entry JSON to each remote follower's inbox (node-to-node).
+    Call after create, after edit (PUT / web), or after soft-delete so remotes get updates/tombstones.
     """
     from .api_views import get_author_fqid, get_entry_fqid, serialize_entry
 
@@ -102,10 +107,20 @@ def push_entry_to_remote_followers(entry, request):
     follower_fqids = set(
         Follow.objects.filter(followee_fqid=author_fqid).values_list("follower_fqid", flat=True)
     )
+    follower_fqids.discard(None)
+
+    if entry.visibility == "FRIENDS":
+        following_fqids = set(
+            Follow.objects.filter(follower_fqid=author_fqid).values_list("followee_fqid", flat=True)
+        )
+        following_fqids.discard(None)
+        recipient_fqids = follower_fqids & following_fqids
+    else:
+        recipient_fqids = follower_fqids
 
     # Group by remote host
     host_to_follower_ids = {}
-    for fqid in follower_fqids:
+    for fqid in recipient_fqids:
         if not fqid:
             continue
         parsed = urlparse(fqid)
@@ -133,6 +148,21 @@ def push_entry_to_remote_followers(entry, request):
             inbox_url = f"{host_clean}/authors/{author_id}/inbox"
             post_to_remote_inbox(node, inbox_url, entry_payload)
 
+
+def try_push_entry_to_remote_followers(entry, request):
+    """
+    Re-push entry state to remote followers (create, edit, or delete).
+    Used so remotes receive updates and DELETED tombstones. Logs failures, never raises.
+    """
+    try:
+        push_entry_to_remote_followers(entry, request)
+    except Exception:
+        logger.exception(
+            "Federation push failed for entry %s (re-sync after create/edit/delete)",
+            getattr(entry, "uuid", entry),
+        )
+
+
 def get_remote_author(foreign_author_id):
 
     try:
@@ -144,12 +174,25 @@ def get_remote_author(foreign_author_id):
 
         node = get_node_for_host(node_base)
         if not node:
-            logger.exception(f"Could not find node for FQID {foreign_author_id}")
+            logger.debug("get_remote_author: no Node for host %s (%s)", node_base, foreign_author_id)
             return False
-        
-        username, password = node.username, node.get_password_for_outbound()
 
-        resp = requests.get(url, headers={"Accept": "application/json"}, auth=(username, password),timeout=5)
+        username, password = node.username, node.get_password_for_outbound()
+        if not password:
+            logger.debug(
+                "get_remote_author: node %s has no outbound password, skip %s",
+                node.host,
+                foreign_author_id,
+            )
+            return False
+
+        timeout = getattr(settings, "FEDERATION_REMOTE_TIMEOUT", 5)
+        resp = requests.get(
+            url,
+            headers={"Accept": "application/json"},
+            auth=(username, password),
+            timeout=timeout,
+        )
         if resp.status_code in [200, 201]:
             return resp.json()
         else:
