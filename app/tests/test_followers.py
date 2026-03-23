@@ -1,7 +1,7 @@
 from django.test import TestCase
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
-from app.models import Author, Follow
+from app.models import Author, Follow, FollowRequest2
 from urllib.parse import quote
 
 class FollowersAPITest(TestCase):
@@ -84,6 +84,13 @@ class FollowersAPITest(TestCase):
 
     def test_put_accept_follower(self):
         self.client.login(username="user1", password="password1")
+
+        FollowRequest2.objects.create(
+            requester_fqid=self.author2.fqid,
+            requestee_fqid=self.author1.fqid,
+            requester_id=self.author2.id,
+            requestee_id=self.author1.id,
+        )
 
         url = f"/api/authors/{self.author1.id}/followers/{self.author2_fqid_encoded}"
         response = self.client.put(url)

@@ -15,6 +15,7 @@ build/
 venv/
 env/
 .env/
+.env
 .env.*
 
 # Django specific

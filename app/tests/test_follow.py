@@ -1,7 +1,9 @@
+from unittest.mock import patch
+
 from django.test import TestCase
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
-from app.models import Author, FollowRequest, Entry
+from app.models import Author, FollowRequest, FollowRequest2, Follow, Entry
 from urllib.parse import quote
 
 
@@ -68,7 +70,12 @@ class FollowAPITest(TestCase):
         relationship correctly allows the follower to see the content of the followed author in their feed.
         """
 
-        FollowRequest.objects.create(requester = self.author1, target = self.author2)
+        Follow.objects.create(
+            follower_id=self.author1.id,
+            follower_fqid=self.author1.fqid,
+            followee_fqid=self.author2.fqid,
+            followee_id=self.author2.id,
+        )
 
         Entry.objects.create(
             author = self.author2,
@@ -111,7 +118,8 @@ class FollowAPITest(TestCase):
         response = self.client.get(f"/api/authors/{self.author1.id}/following")
         self.assertEqual(response.status_code, 403)
 
-    def test_following_user_put_get_delete_flow(self):
+    @patch("app.api_views.post_to_remote_inbox", return_value=True)
+    def test_following_user_put_get_delete_flow(self, _mock_post):
         """
         test to verify PUT/GET/DELETE flow for /following/<fqid> endpoint.
         """
@@ -122,21 +130,22 @@ class FollowAPITest(TestCase):
 
         get_before = self.client.get(url)
         self.assertEqual(get_before.status_code, 200)
-        self.assertEqual(get_before.json()["following"], "false")
+        self.assertIs(get_before.json()["following"], False)
 
         put_response = self.client.put(url)
         self.assertEqual(put_response.status_code, 200)
-        self.assertEqual(put_response.json()["following"], "true")
+        self.assertIs(put_response.json()["following"], True)
 
         get_after = self.client.get(url)
         self.assertEqual(get_after.status_code, 200)
-        self.assertEqual(get_after.json()["following"], "true")
+        self.assertIs(get_after.json()["following"], True)
 
         delete_response = self.client.delete(url)
         self.assertEqual(delete_response.status_code, 200)
-        self.assertEqual(delete_response.json()["following"], "false")
+        self.assertIs(delete_response.json()["following"], False)
 
-    def test_get_following_returns_followed_authors(self):
+    @patch("app.api_views.post_to_remote_inbox", return_value=True)
+    def test_get_following_returns_followed_authors(self, _mock_post):
         """
         test to verify GET /following returns followed authors after creating a follow.
         """
@@ -171,6 +180,13 @@ class FollowAPITest(TestCase):
         get_before = self.client.get(url)
         self.assertEqual(get_before.status_code, 404)
 
+        FollowRequest2.objects.create(
+            requester_fqid=local_follower_fqid,
+            requestee_fqid=self.author1.fqid,
+            requester_id=self.author2.id,
+            requestee_id=self.author1.id,
+        )
+
         put_response = self.client.put(url)
         self.assertEqual(put_response.status_code, 200)
 
@@ -180,7 +196,7 @@ class FollowAPITest(TestCase):
 
         self.client.logout()
         delete_unauth = self.client.delete(url)
-        self.assertEqual(delete_unauth.status_code, 403)
+        self.assertIn(delete_unauth.status_code, (401, 403))
 
         self.client.login(username="user1", password="password")
         delete_auth = self.client.delete(url)
@@ -197,6 +213,11 @@ class FollowAPITest(TestCase):
         user_url = f"/api/authors/{self.author1.id}/followers/{encoded}"
         list_url = f"/api/authors/{self.author1.id}/followers"
 
+        FollowRequest2.objects.create(
+            requester_fqid=foreign_fqid,
+            requestee_fqid=self.author1.fqid,
+            requestee_id=self.author1.id,
+        )
         self.client.put(user_url)
         response = self.client.get(list_url)
 

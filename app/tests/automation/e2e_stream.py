@@ -1,7 +1,13 @@
 """
-Playwright E2E tests for Stream, Explore, and entry detail.
-Start Django server before running: python manage.py runserver
-Then: pytest app/tests/automation/ -v
+Playwright E2E tests for Stream, Explore, and login (not run by `manage.py test`).
+
+Django only auto-discovers files named test_*.py; this file is e2e_*.py on purpose.
+
+Run manually:
+  1. python manage.py runserver
+  2. pytest app/tests/automation/ -v
+
+Requires: pip install pytest pytest-playwright && playwright install chromium
 """
 import pytest
 from playwright.sync_api import Page

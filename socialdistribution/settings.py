@@ -10,6 +10,8 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import os
+import sys
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -76,10 +78,20 @@ WSGI_APPLICATION = 'socialdistribution.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
+# Default: db.sqlite3 (gitignored). For a second "node" on the same machine:
+#   DB_SQLITE=db_node_b.sqlite3 python manage.py migrate
+#   DB_SQLITE=db_node_b.sqlite3 python manage.py runserver 8001
+_db_override = os.environ.get("DB_SQLITE", "").strip()
+if _db_override:
+    _db_path = Path(_db_override)
+    _sqlite_name = _db_path if _db_path.is_absolute() else (BASE_DIR / _db_path)
+else:
+    _sqlite_name = BASE_DIR / "db.sqlite3"
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': _sqlite_name,
     }
 }
 
@@ -127,3 +139,11 @@ STATIC_URL = 'static/'
 # Media files (user uploads)
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# Federation: `requests` timeouts (seconds). Shorter during `manage.py test` so tests don't hang on dead hosts.
+if "test" in sys.argv:
+    FEDERATION_REMOTE_TIMEOUT = 0.25
+    FEDERATION_INBOX_TIMEOUT = 0.5
+else:
+    FEDERATION_REMOTE_TIMEOUT = 5
+    FEDERATION_INBOX_TIMEOUT = 15

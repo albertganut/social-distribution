@@ -55,12 +55,8 @@ def create_entry(request):
                 for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
                     EntryImage.objects.create(entry=entry, image=f, order=idx)
             # Push to remote followers (federation)
-            try:
-                from app.federation import push_entry_to_remote_followers
-                push_entry_to_remote_followers(entry, request)
-            except Exception as e:
-                import logging
-                logging.getLogger(__name__).exception("Federation push failed for entry %s: %s", entry.uuid, e)
+            from app.federation import try_push_entry_to_remote_followers
+            try_push_entry_to_remote_followers(entry, request)
             return redirect('stream')
     else:
         form = EntryForm()
@@ -676,6 +672,8 @@ def delete_entry_view(request, pk):
 
     entry.visibility = "DELETED"
     entry.save()
+    from app.federation import try_push_entry_to_remote_followers
+    try_push_entry_to_remote_followers(entry, request)
     return redirect("author_profile", author_serial=entry.author.id)
 
 # Story #36 + #38: Authors can send follow requests to local authors
@@ -811,6 +809,8 @@ def edit_entry_view(request, pk):
                 add_images = request.FILES.getlist('additional_images', [])
                 for idx, f in enumerate(add_images):
                     EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
+            from app.federation import try_push_entry_to_remote_followers
+            try_push_entry_to_remote_followers(entry, request)
             return redirect("entry_detail", pk=entry.uuid)
     else:
         form = EntryForm(instance=entry)

@@ -18,7 +18,12 @@ from urllib.parse import unquote, quote
 from rest_framework.decorators import api_view
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
-from app.federation import post_to_remote_inbox, get_node_for_host, get_remote_author, push_entry_to_remote_followers
+from app.federation import (
+    post_to_remote_inbox,
+    get_node_for_host,
+    get_remote_author,
+    try_push_entry_to_remote_followers,
+)
 
 
 def get_authenticated_author(request):
@@ -524,14 +529,92 @@ def handle_inbox_comment(author, comment_obj, request):
         published=published_dt
     )
 
+def _inbox_entry_authors_match(entry, author_fqid):
+    """Ensure inbox payload author matches stored entry (prevent spoofed updates/deletes)."""
+    ef = (entry.author.fqid or "").rstrip("/")
+    af = (author_fqid or "").rstrip("/")
+    return bool(ef) and bool(af) and ef == af
+
+
+def _published_dt_from_inbox(entry_obj):
+    published_str = entry_obj.get("published", "")
+    try:
+        if published_str and published_str.endswith("Z"):
+            published_str = published_str.replace("Z", "+00:00")
+        published_dt = datetime.fromisoformat(published_str) if published_str else timezone.now()
+        if published_dt.tzinfo is None:
+            published_dt = timezone.make_aware(published_dt)
+        return published_dt
+    except (ValueError, AttributeError):
+        return timezone.now()
+
+
+def _update_existing_entry_from_inbox(entry, entry_obj, entry_fqid):
+    """Apply remote entry payload to an existing local copy (edit / re-sync)."""
+    from django.core.files.base import ContentFile
+    from .models import EntryImage
+
+    content = entry_obj.get("content", "")
+    content_type = entry_obj.get("contentType", "text/plain")
+    visibility = entry_obj.get("visibility", "PUBLIC")
+    published_dt = _published_dt_from_inbox(entry_obj)
+
+    entry.title = entry_obj.get("title", "")
+    entry.description = entry_obj.get("description", "")
+    entry.content_type = content_type
+    entry.visibility = visibility
+    entry.published = published_dt
+    if content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and content:
+        entry.content = ""
+        try:
+            raw = base64.b64decode(content)
+            ext = "png" if "png" in content_type else "jpg"
+            fname = f"inbox_{entry_fqid.split('/')[-1]}.{ext}"
+            image_file = ContentFile(raw, name=fname)
+            entry.image_upload.save(fname, image_file, save=False)
+        except Exception:
+            pass
+    else:
+        entry.content = content or ""
+        # No longer an image-primary post: clear primary image if switching type
+        if entry.image_upload:
+            entry.image_upload.delete(save=False)
+            entry.image_upload = None
+
+    entry.save()
+
+    extra_images = entry_obj.get("images", [])
+    if not isinstance(extra_images, list):
+        extra_images = []
+    entry.entry_images.all().delete()
+    for idx, img_obj in enumerate(extra_images):
+        if not isinstance(img_obj, dict):
+            continue
+        img_content = img_obj.get("content", "")
+        img_ct = img_obj.get("contentType", "")
+        if not img_content or "base64" not in img_ct:
+            continue
+        try:
+            raw = base64.b64decode(img_content)
+            ext = "png" if "png" in img_ct else "jpg"
+            cf = ContentFile(raw, name=f"inbox_{entry_fqid.split('/')[-1]}_ex{idx}.{ext}")
+            EntryImage.objects.create(entry=entry, image=cf, order=idx)
+        except Exception:
+            pass
+
+
 def handle_inbox_entry(recipient_author, entry_obj):
     """
-    Store an incoming entry pushed from a remote node.
+    Store or update an incoming entry pushed from a remote node.
     recipient_author: the local author whose inbox received it (a follower of the post author).
     entry_obj: the entry payload {type, id, title, description, contentType, author, content, published, visibility}.
+
+    - New id: create local copy (as before).
+    - Existing id + same author: update (re-send after edit).
+    - visibility DELETED + existing id: soft-delete local copy (re-send after delete).
     """
     entry_fqid = entry_obj.get("id")
-    if not entry_fqid or Entry.objects.filter(fqid=entry_fqid).exists():
+    if not entry_fqid:
         return
 
     author_obj = entry_obj.get("author")
@@ -539,6 +622,23 @@ def handle_inbox_entry(recipient_author, entry_obj):
         return
     author_fqid = author_obj.get("id")
     if not author_fqid:
+        return
+
+    visibility = entry_obj.get("visibility", "PUBLIC")
+
+    if visibility == "DELETED":
+        existing = Entry.objects.filter(fqid=entry_fqid).first()
+        if not existing or not _inbox_entry_authors_match(existing, author_fqid):
+            return
+        existing.visibility = "DELETED"
+        existing.save(update_fields=["visibility"])
+        return
+
+    existing = Entry.objects.filter(fqid=entry_fqid).first()
+    if existing:
+        if not _inbox_entry_authors_match(existing, author_fqid):
+            return
+        _update_existing_entry_from_inbox(existing, entry_obj, entry_fqid)
         return
 
     def _host_from_fqid(fqid):
@@ -561,18 +661,7 @@ def handle_inbox_entry(recipient_author, entry_obj):
     content = entry_obj.get("content", "")
     content_type = entry_obj.get("contentType", "text/plain")
     visibility = entry_obj.get("visibility", "PUBLIC")
-    if visibility == "DELETED":
-        return
-
-    published_str = entry_obj.get("published", "")
-    try:
-        if published_str and published_str.endswith("Z"):
-            published_str = published_str.replace("Z", "+00:00")
-        published_dt = datetime.fromisoformat(published_str) if published_str else timezone.now()
-        if published_dt.tzinfo is None:
-            published_dt = timezone.make_aware(published_dt)
-    except (ValueError, AttributeError):
-        published_dt = timezone.now()
+    published_dt = _published_dt_from_inbox(entry_obj)
 
     image_file = None
     if content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and content:
@@ -1218,10 +1307,8 @@ def stream_api(request):
     method='get',
     operation_description=(
         "Returns a paginated JSON list of all authors on this node.\n\n"
-        "**Authentication required:** Only authenticated users or nodes may call this endpoint. Authentication required via Basic Auth or Django Auth. "
-        "Unauthenticated requests will return a 401 Unauthorized error.\n\n"
-        "**Use case:** This endpoint is used to retrieve the list of authors known to this node, "
-        "for displaying in user interfaces or for programmatic access by other nodes."
+        "**Authentication:** Not required for GET. Anyone may list authors on this node (paginated).\n\n"
+        "**Use case:** Discover authors on this node for UIs or programmatic use."
     ),
     manual_parameters=[openapi.Parameter( 'page', openapi.IN_QUERY, description='Page number to return (default is 1)', type=openapi.TYPE_INTEGER, required=False, default=1), 
                         openapi.Parameter('size', openapi.IN_QUERY, description='Number of authors per page (default is 5)', type=openapi.TYPE_INTEGER, required=False, default=5)],
@@ -1273,15 +1360,11 @@ def authors_list(request):
     - `size` (integer, optional): Number of authors per page. Default: 5
 
     **Authentication:**
-    - Either a logged-in Django user session or HTTP Basic Authentication for a node or Django user.
+    - GET is public (no auth). Nodes may still use Basic Auth if desired.
 
     **Responses:**
     - `200 OK`: Returns paginated authors list.
-    - `401 Unauthorized`: If neither an authenticated user nor node is provided.
     """
-    if not (get_authenticated_author(request) or get_authenticated_node(request)):
-        return JsonResponse({"error" : "Authentication required"}, status = 401)
-
     authors = Author.objects.all().order_by('id') # get all the authors from the DB
 
     page = int(request.GET.get("page", 1))
@@ -1412,9 +1495,6 @@ def author_detail(request, author_identifier):
     PUT /api/authors/{AUTHOR_SERIAL}
     Updates the author profile. Requires authentication as that author.
     """
-    if not (get_authenticated_author(request) or get_authenticated_node(request)):
-        return JsonResponse({"error" : "Authentication required"}, status = 401)
-
     # Path converters may pass UUID objsct for local authors, or a string/FQID.
     # Only URL-decode if string/FQID. UUIDs just need to be cast to str.
     if isinstance(author_identifier, uuid.UUID):
@@ -1513,15 +1593,16 @@ def author_following(request, author_serial):
     GET /api/authors/{AUTHOR_SERIAL}/following
     Returns the JSON objects for the authors a local author is following.
     """
-    # Allow remote nodes to also access the list
     if not (get_authenticated_author(request) or get_authenticated_node(request)):
         return JsonResponse({"error" : "Authentication required"}, status = 401)
 
     author = get_object_or_404(Author, id = author_serial)
 
-    # Allow only the author to see their entire list of followings
-    #if (request.user != author.user):
-        #return JsonResponse({"error": "Forbidden"}, status = 403)
+    # Only that author (or an authenticated remote node) may list followings
+    if not get_authenticated_node(request):
+        viewer = get_authenticated_author(request)
+        if not viewer or viewer.id != author.id:
+            return JsonResponse({"error": "Forbidden"}, status=403)
 
     follower_fqid = get_author_fqid(author, request)
     followings = Follow.objects.filter(
@@ -1742,7 +1823,7 @@ def author_following_user(request, author_serial, foreign_author_fqid):
             payload = {
                 "type": "follow",
                 "summary": f"{author.display_name} wants to follow you ({foreign_author_fqid})",
-                "actor": serialize_author(author),
+                "actor": serialize_author(author, request),
                 "object": {
                     "type": "author",
                     "id": foreign_author_fqid
@@ -2058,7 +2139,7 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
 
     follow_request = FollowRequest2.objects.filter(
         requester_fqid=foreign_author_fqid,
-        requestee_id=author.fqid
+        requestee_fqid=author.fqid,
     ).first()
 
     if request.method == "GET":
@@ -2370,6 +2451,7 @@ def entry_detail(request, author_serial, entry_serial):
             entry.visibility = data["visibility"]
 
         entry.save()
+        try_push_entry_to_remote_followers(entry, request)
         return JsonResponse(serialize_entry(entry, request))
 
     if request.method == "DELETE":
@@ -2378,6 +2460,8 @@ def entry_detail(request, author_serial, entry_serial):
         
         entry.visibility = "DELETED"
         entry.save()
+        # Re-send tombstone so remote followers drop the entry from their streams
+        try_push_entry_to_remote_followers(entry, request)
         return JsonResponse({"message": "Entry deleted"}, status=200)
     
 
@@ -2502,10 +2586,5 @@ def author_entries(request, author_serial):
                 entry.image_upload.save(f"api_{entry.uuid}.{ext}", ContentFile(raw), save=True)
             except Exception:
                 pass
-        # Push to remote followers (federation)
-        try:
-            push_entry_to_remote_followers(entry, request)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).exception("Federation push failed for entry %s: %s", entry.uuid, e)
+        try_push_entry_to_remote_followers(entry, request)
         return JsonResponse(serialize_entry(entry, request), status=201)
