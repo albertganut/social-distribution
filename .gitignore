@@ -46,7 +46,6 @@ instance/
 *.log
 *.cache
 .venv/
-Procfile
 runtime.txt
 *.bak
 *.swp
