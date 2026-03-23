@@ -32,18 +32,18 @@ def get_node_for_host(host_base: str):
     host_base: e.g. https://other-node.com/api/
     """
     normalized = _normalize_host(host_base)
-    # Try exact match first
-    node = Node.objects.filter(host=normalized).first()
+    # try exact match first
+    node = Node.objects.filter(host=normalized, is_active=True).first()
     if node:
         return node
-    # Try without trailing slash
-    node = Node.objects.filter(host=normalized.rstrip("/")).first()
+    # try without trailing slash
+    node = Node.objects.filter(host=normalized.rstrip("/"), is_active=True).first()
     if node:
         return node
-    # Try with /api/ appended if missing
+    # try with /api/ appended if missing
     if not normalized.endswith("/api/") and not normalized.endswith("/api"):
         alt = normalized.rstrip("/") + "/api/"
-        node = Node.objects.filter(host=alt).first()
+        node = Node.objects.filter(host=alt, is_active=True).first()
         if node:
             return node
     return None
