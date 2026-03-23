@@ -66,7 +66,11 @@ def get_authenticated_node(request):
     except Exception:
         return None
 
-    node = Node.objects.filter(username=username).first()
+    # check for active node with matching username and valid password 
+    # login is denied if there's no node with that username, node is disabled, or password is incorrect
+    node = Node.objects.filter(username=username, is_active=True).first()
+    if not node:
+        return None
 
     if node and node.verify_password(password):
         return node
