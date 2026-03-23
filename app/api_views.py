@@ -428,7 +428,13 @@ def forward_to_inbox(comment_obj, target_author_fqid, request):
 
 @swagger_auto_schema(
     method='post',
-    operation_description="Create a comment on an entry",
+    operation_description=(
+        "Create a comment on an entry or reply to another comment.\n\n"
+        "**Authentication:** Required. Use HTTP Basic Auth or session.\n\n"
+        "**Visibility rules:** PUBLIC/UNLISTED entries — anyone can comment. FRIENDS entries — only friends of the post author.\n\n"
+        "**Top-level comment:** Provide `entry` (entry FQID). **Reply:** Provide `parent` (parent comment FQID).\n\n"
+        "**contentType:** Must be `text/plain` or `text/markdown`. Max 2000 characters."
+    ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         required=['type', 'comment'],
@@ -438,9 +444,34 @@ def forward_to_inbox(comment_obj, target_author_fqid, request):
             'parent': openapi.Schema(type=openapi.TYPE_STRING, description='Parent comment FQID (for replies)'),
             'comment': openapi.Schema(type=openapi.TYPE_STRING),
             'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
+        },
+        example={
+            "type": "comment",
+            "entry": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+            "comment": "Great post! Really enjoyed reading this.",
+            "contentType": "text/plain"
         }
     ),
-    responses={201: openapi.Response('Comment created'), 400: 'Bad request', 401: 'Unauthorized'}
+    responses={
+        201: openapi.Response(
+            'Comment created and returned',
+            examples={"application/json": {
+                "type": "comment",
+                "id": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/commented/abc123",
+                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "comment": "Great post! Really enjoyed reading this.",
+                "contentType": "text/plain",
+                "published": "2024-03-14T12:00:00.000Z",
+                "entry": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+            }}
+        ),
+        200: openapi.Response('Duplicate comment — returns existing comment (same author, text, entry within 5 seconds)'),
+        400: openapi.Response('Bad request', examples={"application/json": {"error": "comment is required"}}),
+        401: openapi.Response('Unauthorized', examples={"application/json": {"error": "Authentication required"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}}),
+        404: openapi.Response('Not found', examples={"application/json": {"error": "Entry not found"}})
+    }
 )
 @csrf_exempt
 @api_view(['GET', 'POST'])
@@ -864,6 +895,64 @@ def handle_inbox_follow(author, follow_obj, request):
         )
 
 
+@swagger_auto_schema(
+    method='post',
+    operation_description=(
+        "Like an entry or a comment. You must be authenticated as the author in the URL path.\n\n"
+        "**Authentication:** Required. HTTP Basic Auth or session as the author whose ID is in the path.\n\n"
+        "**object:** The FQID of the entry or comment to like. Must be accessible (PUBLIC, UNLISTED if you have link, or FRIENDS if you are friends with the author).\n\n"
+        "**Idempotent:** If you already liked the object, returns 200 with the existing like."
+    ),
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        required=['object'],
+        properties={'object': openapi.Schema(type=openapi.TYPE_STRING, description="Entry or comment FQID to like")},
+        example={"object": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890"}
+    ),
+    responses={
+        200: openapi.Response(
+            'Already liked — returns existing like',
+            examples={"application/json": {
+                "type": "like",
+                "id": "http://testserver/api/authors/111/liked/abc-123",
+                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "object": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "published": "2024-03-14T12:00:00.000Z"
+            }}
+        ),
+        201: openapi.Response(
+            'Like created',
+            examples={"application/json": {
+                "type": "like",
+                "id": "http://testserver/api/authors/111/liked/abc-123",
+                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "object": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "published": "2024-03-14T12:00:00.000Z"
+            }}
+        ),
+        401: openapi.Response('Unauthorized', examples={"application/json": {"error": "Unauthorized"}}),
+        400: openapi.Response('Bad request', examples={"application/json": {"error": "object is required (valid entry or comment FQID)"}}),
+        403: openapi.Response('Forbidden (e.g. friends-only entry and you are not friends)', examples={"application/json": {"error": "Forbidden"}}),
+        404: openapi.Response('Object not found', examples={"application/json": {"error": "Object not found"}})
+    }
+)
+@swagger_auto_schema(
+    method='delete',
+    operation_description=(
+        "Remove your like from an entry or comment. Send the same `object` FQID you used when liking.\n\n"
+        "**Authentication:** Required. Must be the same author who created the like."
+    ),
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        required=['object'],
+        properties={'object': openapi.Schema(type=openapi.TYPE_STRING, description="Entry or comment FQID to unlike")},
+        example={"object": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890"}
+    ),
+    responses={
+        200: openapi.Response('Like removed or was not present', examples={"application/json": {"message": "Like removed"}}),
+        401: openapi.Response('Unauthorized', examples={"application/json": {"error": "Unauthorized"}})
+    }
+)
 @csrf_exempt
 @api_view(['POST', 'DELETE'])
 def create_like(request, author_serial):
@@ -1006,15 +1095,37 @@ def handle_inbox_like(author, like_obj, request):
 
 @swagger_auto_schema(
     method='post',
-    operation_description="Receive items in author's inbox (comments, entries, follow requests, likes, etc.)",
+    operation_description=(
+        "Receive ActivityStreams items in an author's inbox. Used for node-to-node federation.\n\n"
+        "**Authentication:** Remote nodes must use HTTP Basic Auth (node credentials). Local requests may use session.\n\n"
+        "**Accepted types:** `comment` (comment on entry), `entry` (post shared to followers), `follow` (follow request), `like` (like on entry or comment).\n\n"
+        "**Payload format:** Varies by type. See examples. Each type has a different required structure."
+    ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         required=['type'],
         properties={
-            'type': openapi.Schema(type=openapi.TYPE_STRING, description='Type: comment, entry, or follow'),
+            'type': openapi.Schema(type=openapi.TYPE_STRING, description='Activity type: comment, entry, follow, or like'),
+        },
+        example={
+            "type": "comment",
+            "id": "http://remote-node/api/authors/xyz/commented/uuid",
+            "author": {"type": "author", "id": "http://remote-node/api/authors/xyz", "displayName": "Bob", "host": "http://remote-node/api/"},
+            "comment": "Nice post!",
+            "entry": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+            "contentType": "text/plain",
+            "published": "2024-03-14T12:00:00.000Z"
         }
     ),
-    responses={200: openapi.Response('Item received'), 400: 'Bad request', 404: 'Author not found'}
+    responses={
+        200: openapi.Response(
+            'Item received and processed',
+            examples={"application/json": {"message": "Comment received"}}
+        ),
+        400: openapi.Response('Unknown or invalid type', examples={"application/json": {"error": "Unknown type: invalid"}}),
+        401: openapi.Response('Unauthorized (invalid node credentials)', examples={"application/json": {"error": "Unauthorized"}}),
+        404: openapi.Response('Author not found', examples={"application/json": {"error": "Author not found"}})
+    }
 )
 @csrf_exempt
 @api_view(['POST'])
@@ -1070,12 +1181,42 @@ def inbox(request, author_serial):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Get comments for a specific entry with pagination",
+    operation_description=(
+        "List comments on an entry by author serial and entry UUID. Supports pagination and nested (threaded) format.\n\n"
+        "**Visibility:** PUBLIC/UNLISTED — anyone. FRIENDS — only entry author, their friends, or comment authors.\n\n"
+        "**Query params:** `page` (default 1), `size` (default 5), `nested=true` for threaded output without pagination."
+    ),
     manual_parameters=[
         openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
         openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
+        openapi.Parameter('nested', openapi.IN_QUERY, description="If 1/true/yes, return threaded comments (no pagination)", type=openapi.TYPE_STRING, required=False),
     ],
-    responses={200: openapi.Response('Comments list'), 404: 'Entry not found', 403: 'Forbidden'}
+    responses={
+        200: openapi.Response(
+            'Paginated or nested comments list',
+            examples={"application/json": {
+                "type": "comments",
+                "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890/comments",
+                "page_number": 1,
+                "size": 5,
+                "count": 2,
+                "src": [
+                    {
+                        "type": "comment",
+                        "id": "http://testserver/api/authors/111/commented/abc-123",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "comment": "Great post!",
+                        "contentType": "text/plain",
+                        "published": "2024-03-14T12:00:00.000Z",
+                        "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
+    }
 )
 @api_view(['GET'])
 def get_entry_comments(request, author_serial, entry_serial):
@@ -1128,12 +1269,41 @@ def get_entry_comments(request, author_serial, entry_serial):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Get comments for an entry by FQID with pagination",
+    operation_description=(
+        "List comments on an entry by its FQID. Use when you have the full entry URL (e.g. from a remote node or stream).\n\n"
+        "**Visibility:** Same as GET by author/entry — FRIENDS entries require you to be the author, a friend, or a comment author.\n\n"
+        "**FQID format:** URL-encoded, e.g. `http%3A%2F%2Fnode%2Fapi%2Fauthors%2F111%2Fentries%2Fuuid`"
+    ),
     manual_parameters=[
         openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
         openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
     ],
-    responses={200: openapi.Response('Comments list'), 404: 'Entry not found', 403: 'Forbidden'}
+    responses={
+        200: openapi.Response(
+            'Paginated comments list',
+            examples={"application/json": {
+                "type": "comments",
+                "id": "http://testserver/api/entries/{entry_fqid}/comments",
+                "page_number": 1,
+                "size": 5,
+                "count": 2,
+                "src": [
+                    {
+                        "type": "comment",
+                        "id": "http://testserver/api/authors/222/commented/abc-123",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "comment": "Great post!",
+                        "contentType": "text/plain",
+                        "published": "2024-03-14T12:00:00.000Z",
+                        "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
+    }
 )
 @api_view(['GET'])
 def get_entry_comments_by_fqid(request, entry_fqid_encoded):
@@ -1171,6 +1341,43 @@ def get_entry_comments_by_fqid(request, entry_fqid_encoded):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "Fetch a single comment by its FQID. Respects entry visibility (FRIENDS: author, friends, or comment authors only)."
+    ),
+    responses={
+        200: openapi.Response(
+            'Comment object (includes nested likes when applicable)',
+            examples={"application/json": {
+                "type": "comment",
+                "id": "http://testserver/api/authors/222/commented/abc-123",
+                "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "comment": "Nice post!",
+                "contentType": "text/plain",
+                "published": "2024-03-14T12:00:00.000Z",
+                "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/",
+                "likes": {"type": "likes", "id": "http://.../likes", "page_number": 1, "size": 50, "count": 0, "src": []}
+            }}
+        ),
+        404: openapi.Response('Comment or entry not found', examples={"application/json": {"error": "Comment not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}}),
+        400: openapi.Response('Invalid comment ID', examples={"application/json": {"error": "Invalid comment ID"}})
+    }
+)
+@swagger_auto_schema(
+    method='delete',
+    operation_description=(
+        "Delete a comment. Only the author of the entry (the post) may delete comments on it."
+    ),
+    responses={
+        200: openapi.Response('Comment deleted', examples={"application/json": {"message": "Comment deleted"}}),
+        401: openapi.Response('Authentication required', examples={"application/json": {"error": "Authentication required"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Only the post author can delete comments"}}),
+        404: openapi.Response('Comment not found', examples={"application/json": {"error": "Comment not found"}})
+    }
+)
 @api_view(['GET', 'DELETE'])
 def get_single_comment(request, author_serial, entry_serial, comment_fqid_encoded):
     """GET /api/authors/.../entries/.../comments/{COMMENT_FQID}. DELETE: only entry author can delete."""
@@ -1208,6 +1415,38 @@ def get_single_comment(request, author_serial, entry_serial, comment_fqid_encode
         return JsonResponse({"error": str(e)}, status=500)
 
 
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "List all likes on an entry. Returns paginated results with author info for each liker."
+    ),
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Likes per page", type=openapi.TYPE_INTEGER, default=50),
+    ],
+    responses={
+        200: openapi.Response(
+            'Paginated likes collection',
+            examples={"application/json": {
+                "type": "likes",
+                "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890/likes",
+                "page_number": 1,
+                "size": 50,
+                "count": 2,
+                "src": [
+                    {
+                        "type": "like",
+                        "id": "http://testserver/api/authors/333/liked/xyz-789",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/333", "host": "http://testserver/api/", "displayName": "Bob", "profileImage": "https://example.com/bob.png", "web": "http://testserver/authors/bob"},
+                        "object": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "published": "2024-03-14T11:30:00.000Z"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}})
+    }
+)
 @api_view(['GET'])
 def get_entry_likes(request, author_serial, entry_serial):
     """GET /api/authors/.../entries/.../likes - likes on the entry itself."""
@@ -1223,6 +1462,24 @@ def get_entry_likes(request, author_serial, entry_serial):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "Efficiently fetch like and comment counts for multiple entries in one request. Designed for stream UIs that need counts without loading full comments/likes.\n\n"
+        "**Query:** `?uuids=uuid1,uuid2,uuid3` — comma-separated entry UUIDs (max 100).\n\n"
+        "**Response:** Object keyed by UUID. Each value has `likes` and `comments` counts. Deleted or unknown UUIDs return 0."
+    ),
+    manual_parameters=[openapi.Parameter('uuids', openapi.IN_QUERY, type=openapi.TYPE_STRING, description="Comma-separated entry UUIDs (max 100)")],
+    responses={
+        200: openapi.Response(
+            'Counts per entry UUID',
+            examples={"application/json": {
+                "a1b2c3d4-e5f6-7890-abcd-ef1234567890": {"likes": 3, "comments": 2},
+                "b2c3d4e5-f6a7-8901-bcde-f12345678901": {"likes": 0, "comments": 0}
+            }}
+        )
+    }
+)
 @api_view(['GET'])
 def get_entries_counts(request):
     """GET /api/entries/counts?uuids=uuid1,uuid2,... - batch like and comment counts for stream cards."""
@@ -1248,6 +1505,39 @@ def get_entries_counts(request):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "List all likes on a comment. Same format as entry likes. FRIENDS entries: requires access to the entry."
+    ),
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Likes per page", type=openapi.TYPE_INTEGER, default=50),
+    ],
+    responses={
+        200: openapi.Response(
+            'Paginated likes collection',
+            examples={"application/json": {
+                "type": "likes",
+                "id": "http://testserver/api/authors/111/entries/uuid/comments/comment-id/likes",
+                "page_number": 1,
+                "size": 50,
+                "count": 1,
+                "src": [
+                    {
+                        "type": "like",
+                        "id": "http://testserver/api/authors/444/liked/def-456",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/444", "host": "http://testserver/api/", "displayName": "Charlie", "profileImage": "https://example.com/charlie.png", "web": "http://testserver/authors/charlie"},
+                        "object": "http://testserver/api/authors/111/entries/uuid/comments/comment-id",
+                        "published": "2024-03-14T11:00:00.000Z"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Comment or entry not found', examples={"application/json": {"error": "Comment not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
+    }
+)
 @api_view(['GET'])
 def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded):
     """GET /api/authors/.../entries/.../comments/{COMMENT_FQID}/likes"""
@@ -1279,6 +1569,38 @@ def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded
         return JsonResponse({"error": str(e)}, status=500)
 
 
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "List everything an author has liked — entries and comments. Returns a paginated collection of like objects, each with `object` pointing to the liked entry or comment FQID."
+    ),
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Items per page", type=openapi.TYPE_INTEGER, default=50),
+    ],
+    responses={
+        200: openapi.Response(
+            'Paginated liked items',
+            examples={"application/json": {
+                "type": "liked",
+                "id": "http://testserver/api/authors/111/liked",
+                "page_number": 1,
+                "size": 50,
+                "count": 5,
+                "src": [
+                    {
+                        "type": "like",
+                        "id": "http://testserver/api/authors/111/liked/abc-123",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "object": "http://testserver/api/authors/222/entries/uuid",
+                        "published": "2024-03-14T12:00:00.000Z"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Author not found', examples={"application/json": {"error": "Author not found"}})
+    }
+)
 @api_view(['GET'])
 def get_author_liked(request, author_serial):
     """GET /api/authors/{AUTHOR_SERIAL}/liked - all things liked by that author."""
@@ -1308,6 +1630,26 @@ def get_author_liked(request, author_serial):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "Fetch a single like by its ID. Only the author who created the like (or the same author via FQID) can retrieve it."
+    ),
+    responses={
+        200: openapi.Response(
+            'Like object',
+            examples={"application/json": {
+                "type": "like",
+                "id": "http://testserver/api/authors/111/liked/abc-123",
+                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "object": "http://testserver/api/authors/222/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "published": "2024-03-14T12:00:00.000Z"
+            }}
+        ),
+        404: openapi.Response('Like not found', examples={"application/json": {"error": "Like not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
+    }
+)
 @api_view(['GET'])
 def get_single_like(request, author_serial, like_serial_encoded):
     """GET /api/authors/{AUTHOR_SERIAL}/liked/{LIKE_SERIAL}"""
@@ -1369,6 +1711,41 @@ def _get_author_commented_response(request, author_serial):
         return JsonResponse({"error": str(e)}, status=500)
 
 
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "List all comments made by an author across entries. For remote callers: only comments on PUBLIC or UNLISTED entries are included."
+    ),
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
+    ],
+    responses={
+        200: openapi.Response(
+            'Paginated comments by author',
+            examples={"application/json": {
+                "type": "comments",
+                "id": "http://testserver/api/authors/111/commented",
+                "page_number": 1,
+                "size": 5,
+                "count": 3,
+                "src": [
+                    {
+                        "type": "comment",
+                        "id": "http://testserver/api/authors/111/commented/xyz-456",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "comment": "Great post!",
+                        "contentType": "text/plain",
+                        "published": "2024-03-14T11:00:00.000Z",
+                        "entry": "http://testserver/api/authors/222/entries/uuid",
+                        "web": "http://testserver/entry/uuid/"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Author not found', examples={"application/json": {"error": "Author not found"}})
+    }
+)
 @api_view(['GET'])
 def get_author_commented(request, author_serial):
     """GET /api/authors/{AUTHOR_SERIAL}/commented. For remote: only public/unlisted."""
@@ -1377,8 +1754,33 @@ def get_author_commented(request, author_serial):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Get stream of entries with visibility rules. Author can always see their own entries (except DELETED).",
-    responses={200: openapi.Response('Stream of entries')}
+    operation_description=(
+        "Get the activity stream of entries for the authenticated author.\n\n"
+        "**If authenticated:** PUBLIC entries + UNLISTED from authors you follow + your own entries (except DELETED).\n\n"
+        "**If not authenticated:** Only PUBLIC entries.\n\n"
+        "**Order:** Newest first."
+    ),
+    responses={
+        200: openapi.Response(
+            'Stream of entries',
+            examples={"application/json": {
+                "type": "stream",
+                "items": [
+                    {
+                        "type": "entry",
+                        "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "title": "My First Post",
+                        "description": "A short description",
+                        "content": "Hello world!",
+                        "contentType": "text/plain",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "published": "2024-03-14T12:00:00.000Z",
+                        "visibility": "PUBLIC"
+                    }
+                ]
+            }}
+        )
+    }
 )
 @api_view(['GET'])
 def stream_api(request):
@@ -1418,45 +1820,45 @@ def stream_api(request):
 @swagger_auto_schema(
     method='get',
     operation_description=(
-        "Returns a paginated JSON list of all authors on this node.\n\n"
-        "**Authentication:** Not required for GET. Anyone may list authors on this node (paginated).\n\n"
-        "**Use case:** Discover authors on this node for UIs or programmatic use."
+        "List all authors on this node. Public endpoint — no authentication required.\n\n"
+        "**Use case:** Discover authors for profile browsers, follow UIs, or programmatic discovery."
     ),
-    manual_parameters=[openapi.Parameter( 'page', openapi.IN_QUERY, description='Page number to return (default is 1)', type=openapi.TYPE_INTEGER, required=False, default=1), 
-                        openapi.Parameter('size', openapi.IN_QUERY, description='Number of authors per page (default is 5)', type=openapi.TYPE_INTEGER, required=False, default=5)],
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description='Page number (default 1)', type=openapi.TYPE_INTEGER, required=False, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description='Authors per page (default 5)', type=openapi.TYPE_INTEGER, required=False, default=5),
+    ],
     responses={
         200: openapi.Response(
-            description="List of authors on the node",
-            examples={"application/json": 
-            {
+            description="Paginated list of authors",
+            examples={"application/json": {
                 "type": "authors",
-                "authors": [{
-                            "type": "author",
-                            "id": "http://nodeaaaa/api/authors/111",
-                            "host": "http://nodeaaaa/api/",
-                            "displayName": "Greg Johnson",
-                            "github": "http://github.com/gjohnson",
-                            "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
-                            "web": "http://nodeaaaa/authors/greg"
-                            },
-                            {
-                            "type": "author",
-                            "id": "http://nodeaaaa/api/authors/112",
-                            "host": "http://nodeaaaa/api/",
-                            "displayName": "Mary Johnson",
-                            "github": "http://github.com/mjohnson",
-                            "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
-                            "web": "http://nodeaaaa/authors/mary"
-                            }],
+                "authors": [
+                    {
+                        "type": "author",
+                        "id": "http://testserver/api/authors/111",
+                        "host": "http://testserver/api/",
+                        "displayName": "Greg Johnson",
+                        "github": "https://github.com/gjohnson",
+                        "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
+                        "profileDescription": "Software developer",
+                        "web": "http://testserver/authors/greg"
+                    },
+                    {
+                        "type": "author",
+                        "id": "http://testserver/api/authors/112",
+                        "host": "http://testserver/api/",
+                        "displayName": "Mary Johnson",
+                        "github": "https://github.com/mjohnson",
+                        "profileImage": "https://i.imgur.com/k7XVwpB.jpeg",
+                        "profileDescription": "Writer and blogger",
+                        "web": "http://testserver/authors/mary"
+                    }
+                ],
                 "page_number": 1,
                 "size": 5,
                 "count": 2,
                 "num_pages": 1
             }}
-        ),
-        401: openapi.Response(
-            description="Authentication required",
-            examples={"application/json": {"error": "Authentication required"}}
         )
     }
 )
@@ -1500,9 +1902,8 @@ def authors_list(request):
 @swagger_auto_schema(
     method='get',
     operation_description=(
-        "Retrieve a specific author on this node (local) or from a remote node.\n\n"
-        "**Authentication required:** Either a logged-in Django user session, HTTP Basic Auth, or authenticated node.\n\n"
-        "**Use case:** To get the full JSON object for an author by their AUTHOR_SERIAL (local) or AUTHOR_FQID (remote).\n\n"
+        "Retrieve an author by ID. Accepts local author serial (e.g. 111) or remote FQID (e.g. http://other-node/api/authors/uuid).\n\n"
+        "**Authentication:** Required — session, HTTP Basic Auth, or node credentials. Used for federation and profile fetches."
     ),
     responses={
         200: openapi.Response(
@@ -1529,7 +1930,7 @@ def authors_list(request):
             examples={"application/json": {"error": "Forbidden"}}
         ),
         404: openapi.Response(
-            description="Authentication required",
+            description="Author not found",
             examples={"application/json": {"error": "Author not found"}}
         )
     }
@@ -2443,12 +2844,37 @@ def author_follow_requests(request, author_serial):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Retrieve a single entry",
-    responses={200: openapi.Response('Entry object'), 404: 'Entry not found', 403: 'Forbidden'}
+    operation_description=(
+        "Retrieve a single entry by author serial and entry UUID.\n\n"
+        "**Authentication:** Required — session, Basic Auth (author), or Basic Auth (remote node for federation).\n\n"
+        "**Visibility:** PUBLIC/UNLISTED — any authenticated requester. FRIENDS — only entry author or friends. Remote nodes cannot access FRIENDS entries."
+    ),
+    responses={
+        200: openapi.Response(
+            'Entry object',
+            examples={"application/json": {
+                "type": "entry",
+                "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "title": "My First Post",
+                "description": "A short description",
+                "content": "Hello world!",
+                "contentType": "text/plain",
+                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "published": "2024-03-14T12:00:00.000Z",
+                "visibility": "PUBLIC"
+            }}
+        ),
+        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}}),
+        401: openapi.Response('Authentication required', examples={"application/json": {"error": "Authentication Required"}})
+    }
 )
 @swagger_auto_schema(
     method='put',
-    operation_description="Update an entry (author only)",
+    operation_description=(
+        "Update an entry. Only the entry author may update. Remote nodes cannot PUT.\n\n"
+        "**Fields:** title, description, content, contentType, visibility. All optional. For images: use contentType image/png or image/jpeg with base64 content in `content`."
+    ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         properties={
@@ -2457,14 +2883,25 @@ def author_follow_requests(request, author_serial):
             'content': openapi.Schema(type=openapi.TYPE_STRING),
             'contentType': openapi.Schema(type=openapi.TYPE_STRING),
             'visibility': openapi.Schema(type=openapi.TYPE_STRING),
-        }
+        },
+        example={"title": "Updated Title", "content": "Updated content", "visibility": "PUBLIC"}
     ),
-    responses={200: openapi.Response('Updated entry'), 403: 'Forbidden', 400: 'Bad request'}
+    responses={
+        200: openapi.Response('Updated entry', examples={"application/json": {"type": "entry", "title": "Updated Title", "content": "Updated content", "visibility": "PUBLIC"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden: you can only modify your own entries"}}),
+        400: openapi.Response('Bad request', examples={"application/json": {"error": "Invalid visibility value. Must be one of: ['PUBLIC', 'UNLISTED', 'FRIENDS', 'DELETED']"}})
+    }
 )
 @swagger_auto_schema(
     method='delete',
-    operation_description="Soft-delete an entry (author only)",
-    responses={200: openapi.Response('Entry deleted'), 403: 'Forbidden', 404: 'Entry not found'}
+    operation_description=(
+        "Soft-delete an entry (sets visibility to DELETED). Only the entry author may delete. Tombstone is pushed to remote followers."
+    ),
+    responses={
+        200: openapi.Response('Entry deleted', examples={"application/json": {"message": "Entry deleted"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden: you can only delete your own entries"}}),
+        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}})
+    }
 )
 @csrf_exempt
 @api_view(['GET', 'PUT', 'DELETE'])
@@ -2595,8 +3032,28 @@ def entry_detail(request, author_serial, entry_serial):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Get the public entry by FQID (friends only must be authenticated)",
-    responses={200: openapi.Response('Entry object'), 404: 'Entry not found', 403: 'Forbidden'}
+    operation_description=(
+        "Retrieve an entry by its FQID (full URL). Use when you have the entry URL from a stream, comment, or remote node.\n\n"
+        "**Visibility:** PUBLIC/UNLISTED — no auth required. FRIENDS — must be authenticated as the entry author or a friend."
+    ),
+    responses={
+        200: openapi.Response(
+            'Entry object',
+            examples={"application/json": {
+                "type": "entry",
+                "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "title": "Public Post",
+                "description": "",
+                "content": "Hello world!",
+                "contentType": "text/plain",
+                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "published": "2024-03-14T12:00:00.000Z",
+                "visibility": "PUBLIC"
+            }}
+        ),
+        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
+    }
 )
 @api_view(['GET'])
 def entry_by_fqid(request, entry_fqid):
@@ -2625,16 +3082,49 @@ def entry_by_fqid(request, entry_fqid):
 
 @swagger_auto_schema(
     method='get',
-    operation_description="Get entries for an author with visibility rules. If authenticated as that author, return all except DELETED. If not authenticated, only PUBLIC entries.",
+    operation_description=(
+        "List entries by an author with visibility rules.\n\n"
+        "**As that author:** All entries except DELETED. **As a friend/follower:** PUBLIC + UNLISTED. **As others / unauthenticated:** Only PUBLIC.\n\n"
+        "**Order:** Newest first. Paginated."
+    ),
     manual_parameters=[
         openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
         openapi.Parameter('size', openapi.IN_QUERY, description="Entries per page", type=openapi.TYPE_INTEGER, default=5),
     ],
-    responses={200: openapi.Response('Entries list'), 404: 'Author not found'}
+    responses={
+        200: openapi.Response(
+            'Paginated entries list',
+            examples={"application/json": {
+                "type": "entries",
+                "page_number": 1,
+                "size": 5,
+                "count": 2,
+                "num_pages": 1,
+                "src": [
+                    {
+                        "type": "entry",
+                        "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "title": "My First Post",
+                        "description": "A short description",
+                        "content": "Hello world!",
+                        "contentType": "text/plain",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "published": "2024-03-14T12:00:00.000Z",
+                        "visibility": "PUBLIC"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Author not found', examples={"application/json": {"error": "Author not found"}})
+    }
 )
 @swagger_auto_schema(
     method='post',
-    operation_description="Create a new entry (author only)",
+    operation_description=(
+        "Create a new entry. Must be authenticated as the author in the path.\n\n"
+        "**contentType:** text/plain, text/markdown, image/png, image/jpeg. For images, put base64-encoded data in `content`.\n\n"
+        "**visibility:** PUBLIC, UNLISTED, or FRIENDS."
+    ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         properties={
@@ -2643,9 +3133,27 @@ def entry_by_fqid(request, entry_fqid):
             'content': openapi.Schema(type=openapi.TYPE_STRING),
             'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
             'visibility': openapi.Schema(type=openapi.TYPE_STRING, default='PUBLIC'),
-        }
+        },
+        example={"title": "My First Post", "description": "A short description", "content": "Hello world!", "contentType": "text/plain", "visibility": "PUBLIC"}
     ),
-    responses={201: openapi.Response('Entry created'), 403: 'Forbidden', 400: 'Bad request'}
+    responses={
+        201: openapi.Response(
+            'Entry created',
+            examples={"application/json": {
+                "type": "entry",
+                "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "title": "My First Post",
+                "description": "A short description",
+                "content": "Hello world!",
+                "contentType": "text/plain",
+                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "published": "2024-03-14T12:00:00.000Z",
+                "visibility": "PUBLIC"
+            }}
+        ),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}}),
+        400: openapi.Response('Bad request', examples={"application/json": {"error": "Invalid content type value. Must be one of: ['text/plain', 'text/markdown', 'image/png', 'image/jpeg']"}})
+    }
 )
 @api_view(['GET', 'POST'])
 def author_entries(request, author_serial):
