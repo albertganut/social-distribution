@@ -92,6 +92,8 @@ def get_base_url(request):
 
 def get_author_fqid(author, request):
     """Get FQID for an author"""
+    if author.fqid:
+        return author.fqid
     base_url = get_base_url(request)
     return f"{base_url}/api/authors/{author.id}"
 
@@ -104,7 +106,7 @@ def get_entry_fqid(entry, request):
     # Use the same format as Entry.save() generates
     if entry.author and entry.author.host:
         base = entry.author.host.rstrip("/") + "/"
-        return f"{base}authors/{entry.author.id}/posts/{entry.uuid}"
+        return f"{base}authors/{entry.author.id}/entries/{entry.uuid}"
     # Last resort fallback
     base_url = get_base_url(request)
     return f"{base_url}/api/authors/{entry.author.id}/entries/{entry.uuid}"
@@ -113,6 +115,107 @@ def get_entry_fqid(entry, request):
 def get_comment_fqid(comment, request):
     """Get FQID for a comment"""
     return comment.id  # Already stored as FQID
+
+
+def _extract_uuid_from_fqid(fqid, collection_names):
+    """Extract a UUID segment that follows one of the given collection names in a URL path."""
+    if not fqid:
+        return None
+    try:
+        path_parts = urlparse(str(fqid)).path.rstrip("/").split("/")
+    except Exception:
+        return None
+    for idx, part in enumerate(path_parts):
+        if part in collection_names and idx + 1 < len(path_parts):
+            candidate = path_parts[idx + 1]
+            try:
+                return str(uuid.UUID(candidate))
+            except (ValueError, TypeError, AttributeError):
+                continue
+    return None
+
+
+def _resolve_entry_from_fqid(entry_fqid, request):
+    """
+    - Resolve an entry by FQID - FQID-first lookup.
+    - Now enforces FQID-based resolution.
+    - For entries in our database: query by stored FQID
+    - For local URLs without FQID in DB: only query if we have BOTH author_id + entry_uuid
+    - Never fallback to UUID-only (prevents UUID collision attacks)
+    - Remote entries not in DB: return None (caller should fetch from remote node if needed)
+    """
+    if not entry_fqid:
+        return None
+
+    canonical = str(entry_fqid).strip()
+    if not canonical:
+        return None
+    canonical = canonical.rstrip("/")
+
+    # PRIMARY LOOKUP: Query by FQID (the proper architectural approach)
+    by_fqid = Entry.objects.filter(fqid=canonical).first()
+    if by_fqid:
+        return by_fqid
+
+    # Only continue if this is a local URL (remote entries must already be in DB)
+    if not is_local_url(canonical, request):
+        # Remote entry not in database - return None
+        # (Callers should handle this by fetching from remote node or returning 404)
+        return None
+
+    # FALLBACK (Local URLs only): Extract author_uuid AND entry_uuid for safer lookup
+    entry_uuid = _extract_uuid_from_fqid(canonical, {"entries", "posts"})
+    if not entry_uuid:
+        return None
+
+    author_uuid = _extract_uuid_from_fqid(canonical, {"authors"})
+    if not author_uuid:
+        # No author found in URL path - unsafe to query by uuid alone
+        # This prevents collisions between local and remote entries
+        return None
+
+    # SAFE FALLBACK: Query using BOTH author_id AND entry_uuid
+    # This ensures we only get entries owned by the specified author
+    return Entry.objects.filter(uuid=entry_uuid, author_id=author_uuid).first()
+
+
+def _resolve_author_from_identifier(author_identifier, request):
+    """
+    Resolve an author by identifier using FQID-first architecture.
+    
+    ARCHITECTURAL FIX:
+    1. If identifier is already a UUID object, query by UUID (local reference)
+    2. If identifier is a string FQID, query by FQID first
+    3. Only fallback to UUID extraction for local URLs
+    4. NEVER perform local-only UUID lookups on unknown identifiers (prevents collisions)
+    """
+    if isinstance(author_identifier, uuid.UUID):
+        return Author.objects.filter(id=author_identifier).first()
+
+    identifier = unquote(str(author_identifier or "")).strip().rstrip("/")
+    if not identifier:
+        return None
+
+    # Try direct UUID lookup first
+    try:
+        return Author.objects.get(id=identifier)
+    except (Author.DoesNotExist, ValidationError, ValueError):
+        pass
+
+    # PRIMARY LOOKUP: Query by FQID
+    by_fqid = Author.objects.filter(fqid=identifier).first()
+    if by_fqid:
+        return by_fqid
+
+    # FALLBACK: For local URLs, extract UUID from path
+    if is_local_url(identifier, request):
+        local_author_uuid = _extract_uuid_from_fqid(identifier, {"authors"})
+        if local_author_uuid:
+            return Author.objects.filter(id=local_author_uuid).first()
+
+    # If we get here, author not found - return None
+    # (Callers should handle by fetching from remote or returning 404)
+    return None
 
 
 def serialize_follow_request(requester, requestee):
@@ -212,8 +315,15 @@ def _build_likes_response(object_fqid, request, page=1, size=50):
         page_obj = paginator.page(page)
     except (PageNotAnInteger, EmptyPage):
         page_obj = paginator.page(1)
+    
+    # Generate the likes collection ID based on the object being liked
+    # If it's an entry: {host}/api/authors/{author}/entries/{entry}/likes
+    # If it's a comment: {host}/api/authors/{author}/entries/{entry}/comments/{comment}/likes
+    likes_id = f"{object_fqid}/likes" if object_fqid else f"{base_url}/likes"
+    
     return {
         "type": "likes",
+        "id": likes_id,
         "page_number": page_obj.number,
         "size": size,
         "count": paginator.count,
@@ -386,14 +496,9 @@ def create_comment(request, author_serial):
         if not parent_comment:
             entry = None
         if not entry and entry_fqid:
-            if is_local_url(entry_fqid, request):
-                try:
-                    entry_uuid = entry_fqid.split('/')[-1]
-                    entry = Entry.objects.get(uuid=entry_uuid)
-                except Entry.DoesNotExist:
-                    return JsonResponse({"error": "Entry not found"}, status=404)
-            else:
-                entry = Entry.objects.filter(fqid=entry_fqid).first()
+            entry = _resolve_entry_from_fqid(entry_fqid, request)
+            if is_local_url(entry_fqid, request) and not entry:
+                return JsonResponse({"error": "Entry not found"}, status=404)
         
         # Check visibility rules
         if entry:
@@ -426,11 +531,23 @@ def create_comment(request, author_serial):
         if recent:
             return JsonResponse(serialize_comment(recent, request), status=200)
 
-        # Generate comment FQID (must be unique)
-        base_url = get_base_url(request)
+        # Generate comment FQID in the proper format: host/api/authors/{author}/commented/{uuid}
+        # This follows the spec pattern where comments are created via /api/authors/{author}/commented endpoint
         import uuid as uuid_lib
         comment_uuid = str(uuid_lib.uuid4())
-        comment_fqid = f"{base_url}/api/authors/{author.id}/comments/{comment_uuid}"
+        
+        if entry and entry.author:
+            # Local entry - use entry author's host
+            if entry.author.host:
+                base = entry.author.host.rstrip("/") + "/"
+            else:
+                base = get_base_url(request) + "/"
+            comment_fqid = f"{base}authors/{entry.author.id}/commented/{comment_uuid}"
+        else:
+            # Remote entry - use this node's base URL
+            # (We still generate a FQID, but this node isn't authoritative for this comment)
+            base_url = get_base_url(request)
+            comment_fqid = f"{base_url}/api/authors/{author.id}/commented/{comment_uuid}"
         
         # Create comment
         comment = Comment.objects.create(
@@ -438,6 +555,7 @@ def create_comment(request, author_serial):
             author_id=author.id,
             author_fqid=get_author_fqid(author, request),
             entry_fqid=entry_fqid,
+            entry_fqid_ref=entry if entry and entry.fqid else None,
             entry_local=entry if entry else None,
             parent=parent_comment,
             comment=comment_text,
@@ -483,14 +601,7 @@ def handle_inbox_comment(author, comment_obj, request):
     
     # Validate entry exists
     entry = None
-    if is_local_url(entry_fqid, request):
-        try:
-            entry_uuid = entry_fqid.split('/')[-1]
-            entry = Entry.objects.get(uuid=entry_uuid)
-        except Entry.DoesNotExist:
-            return  # Entry not found
-    else:
-        entry = Entry.objects.filter(fqid=entry_fqid).first()
+    entry = _resolve_entry_from_fqid(entry_fqid, request)
     
     if not entry or entry.visibility == "DELETED":
         return
@@ -526,6 +637,7 @@ def handle_inbox_comment(author, comment_obj, request):
         author_fqid=author_obj.get("id"),
         author_object=author_obj,
         entry_fqid=entry_fqid,
+        entry_fqid_ref=entry if entry and entry.fqid else None,
         entry_local=entry if entry else None,
         parent=parent,
         comment=comment_obj.get("comment"),
@@ -725,7 +837,7 @@ def handle_inbox_follow(author, follow_obj, request):
         follower_fqid = follower_obj.strip()
     else:
         follower_fqid = None
-    followee_fqid = author.fqid
+    followee_fqid = get_author_fqid(author, request)
 
     if not follower_fqid or not followee_fqid:
         return
@@ -796,8 +908,9 @@ def create_like(request, author_serial):
         if comment:
             target_author = Author.objects.filter(id=comment.author_id).first() if comment.author_id else None
             if not target_author and comment.author_fqid:
-                aid = comment.author_fqid.rstrip("/").split("/")[-1]
-                target_author = Author.objects.filter(id=aid).first()
+                aid = _extract_uuid_from_fqid(comment.author_fqid, {"authors"})
+                if aid:
+                    target_author = Author.objects.filter(id=aid).first()
             if target_author:
                 if is_local_url(get_author_fqid(target_author, request), request):
                     handle_inbox_like(target_author, like_obj, request)
@@ -825,15 +938,7 @@ def create_like(request, author_serial):
             else:
                 return JsonResponse({"error": "Comment author not found"}, status=404)
         else:
-            parts = (object_fqid or "").split("/")
-            entry_uuid = (parts[-1] if parts else "").strip() or None
-            try:
-                if entry_uuid:
-                    entry = Entry.objects.filter(Q(uuid=entry_uuid) | Q(fqid=object_fqid)).first()
-                else:
-                    entry = Entry.objects.filter(fqid=object_fqid).first()
-            except (ValueError, TypeError):
-                entry = Entry.objects.filter(fqid=object_fqid).first()
+            entry = _resolve_entry_from_fqid(object_fqid, request)
             if entry:
                 # only allow likes on entries the requester can access
                 if entry.visibility == "DELETED":
@@ -885,12 +990,16 @@ def handle_inbox_like(author, like_obj, request):
     except (ValueError, AttributeError):
         published_dt = timezone.now()
     local_author_id = Author.objects.filter(fqid=author_fqid).values_list('id', flat=True).first() if author_fqid else None
+    local_entry = Entry.objects.filter(fqid=object_fqid).first() if object_fqid else None
+    local_comment = Comment.objects.filter(id=object_fqid).first() if object_fqid else None
     Like.objects.create(
         id=like_id,
         author_id=local_author_id,
         author_fqid=author_fqid,
         author_object=author_obj if isinstance(author_obj, dict) else None,
         object=object_fqid,
+        object_entry_ref=local_entry,
+        object_comment_ref=local_comment,
         published=published_dt
     )
 
@@ -1034,14 +1143,7 @@ def get_entry_comments_by_fqid(request, entry_fqid_encoded):
     """
     try:
         entry_fqid = unquote(entry_fqid_encoded)
-        if is_local_url(entry_fqid, request):
-            try:
-                entry_uuid = entry_fqid.split('/')[-1]
-                entry = Entry.objects.get(uuid=entry_uuid)
-            except Entry.DoesNotExist:
-                return JsonResponse({"error": "Entry not found"}, status=404)
-        else:
-            entry = Entry.objects.filter(fqid=entry_fqid).first()
+        entry = _resolve_entry_from_fqid(entry_fqid, request)
         if not entry or entry.visibility == "DELETED":
             return JsonResponse({"error": "Entry not found"}, status=404)
         comments_qs = Comment.objects.filter(entry_fqid=entry_fqid).order_by('-published')
@@ -1292,7 +1394,8 @@ def stream_api(request):
         # - All PUBLIC entries
         # - All UNLISTED entries from authors they follow
         # - All their own entries (except DELETED)
-        followed_fqids = Follow.objects.filter(follower_fqid=author.fqid).values_list("followee_fqid", flat = True) # get list of fqids that the author follows
+        author_fqid = get_author_fqid(author, request)
+        followed_fqids = Follow.objects.filter(follower_fqid=author_fqid).values_list("followee_fqid", flat = True) # get list of fqids that the author follows
         followed_author_ids = Author.objects.filter(fqid__in=followed_fqids).values_list("id", flat = True) # get list of author ids that the author follows
 
         entries = Entry.objects.filter(
@@ -1504,22 +1607,9 @@ def author_detail(request, author_identifier):
     PUT /api/authors/{AUTHOR_SERIAL}
     Updates the author profile. Requires authentication as that author.
     """
-    # Path converters may pass UUID objsct for local authors, or a string/FQID.
-    # Only URL-decode if string/FQID. UUIDs just need to be cast to str.
-    if isinstance(author_identifier, uuid.UUID):
-        author_identifier = str(author_identifier)
-    else:
-        author_identifier = unquote(str(author_identifier))
-
-    author = None
-
-    try:
-        author = Author.objects.get(id=author_identifier)
-    except (Author.DoesNotExist, ValidationError, ValueError):
-        try:
-            author = Author.objects.get(fqid=author_identifier)
-        except Author.DoesNotExist:
-            return JsonResponse({"error": "Author not found"}, status=404)
+    author = _resolve_author_from_identifier(author_identifier, request)
+    if not author:
+        return JsonResponse({"error": "Author not found"}, status=404)
     
     if request.method == "GET":
         return JsonResponse(serialize_author(author, request))
@@ -1822,8 +1912,10 @@ def author_following_user(request, author_serial, foreign_author_fqid):
                 follow_request.save(update_fields=["requester_id"])
 
             if not follow_request.requestee_id:
-                follow_request.requestee_id = foreign_author_fqid.rstrip('/').split('/')[-1]
-                follow_request.save(update_fields=["requestee_id"])
+                requestee_uuid = _extract_uuid_from_fqid(foreign_author_fqid, {"authors"})
+                if requestee_uuid:
+                    follow_request.requestee_id = requestee_uuid
+                    follow_request.save(update_fields=["requestee_id"])
             
             return JsonResponse({"following": False, "message":"Sent follow request"})
 
@@ -1971,6 +2063,7 @@ def author_followers(request, author_serial):
         return JsonResponse({"error" : "Authentication required"}, status = 401)
     
     author = get_object_or_404(Author, id=author_serial)
+    author_fqid = get_author_fqid(author, request)
 
     # Only the author themselves can request their list of followers
     #if (request.user != author.user):
@@ -2139,6 +2232,7 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
         return JsonResponse({"error": "Authorization Required"}, status = 401)
 
     author = get_object_or_404(Author, id=author_serial)
+    author_fqid = get_author_fqid(author, request)
 
     if (is_remote_node and request.method != "GET"):
         return JsonResponse({"error": "Method not allowed"}, status = 405)
@@ -2147,12 +2241,12 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
 
     follow = Follow.objects.filter(
         follower_fqid=foreign_author_fqid,
-        followee_fqid=author.fqid
+        followee_fqid=author_fqid
     ).first()
 
     follow_request = FollowRequest2.objects.filter(
         requester_fqid=foreign_author_fqid,
-        requestee_fqid=author.fqid,
+        requestee_fqid=author_fqid,
     ).first()
 
     if request.method == "GET":
@@ -2178,7 +2272,7 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
 
         new_follow, created = Follow.objects.get_or_create(
             follower_fqid = foreign_author_fqid,
-            followee_fqid = author.fqid,
+            followee_fqid = author_fqid,
             defaults={"followee_id": author.id}
         )
 
@@ -2299,11 +2393,12 @@ def author_follow_requests(request, author_serial):
         return JsonResponse({"error": "Authentication Required"}, status=401)
     
     author = get_object_or_404(Author, id=author_serial)
+    author_fqid = get_author_fqid(author, request)
 
     if request.user != author.user:
         return JsonResponse({"error": "Forbidden"}, status=403)
     
-    follow_requests = FollowRequest2.objects.filter(requestee_fqid=author.fqid)
+    follow_requests = FollowRequest2.objects.filter(requestee_fqid=author_fqid)
 
     follow_requests_list = []
     serialized_author = serialize_author(author, request)
@@ -2415,7 +2510,9 @@ def entry_detail(request, author_serial, entry_serial):
         
         elif is_local_user:
             if entry.visibility == "FRIENDS":
-                if are_friends(request.user.author.fqid, author.fqid):
+                viewer_fqid = get_author_fqid(request.user.author, request)
+                author_fqid = get_author_fqid(author, request)
+                if are_friends(viewer_fqid, author_fqid):
                     return JsonResponse(serialize_entry(entry, request))
                 else:
                     return JsonResponse({"error": "Forbidden"}, status=403)
@@ -2503,11 +2600,28 @@ def entry_detail(request, author_serial, entry_serial):
 )
 @api_view(['GET'])
 def entry_by_fqid(request, entry_fqid):
-    entry = get_object_or_404(Entry, entry_fqid)
+    fqid = unquote(str(entry_fqid or "")).strip()
+    entry = _resolve_entry_from_fqid(fqid, request)
+    if not entry:
+        return JsonResponse({"error": "Entry not found"}, status=404)
 
     if entry.visibility == "DELETED":
         return JsonResponse({"error": "Entry not found"}, status=404)
-    # TODO finish
+
+    if entry.visibility == "PUBLIC" or entry.visibility == "UNLISTED":
+        return JsonResponse(serialize_entry(entry, request))
+
+    if entry.visibility == "FRIENDS":
+        requester = get_authenticated_author(request)
+        if not requester:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        entry_author_fqid = get_author_fqid(entry.author, request)
+        requester_fqid = get_author_fqid(requester, request)
+        if entry.author.id == requester.id or are_friends(entry_author_fqid, requester_fqid):
+            return JsonResponse(serialize_entry(entry, request))
+        return JsonResponse({"error": "Forbidden"}, status=403)
+
+    return JsonResponse({"error": "Forbidden"}, status=403)
 
 @swagger_auto_schema(
     method='get',
@@ -2549,12 +2663,13 @@ def author_entries(request, author_serial):
 
     if request.method == "GET":
         entries = Entry.objects.filter(author=author).exclude(visibility="DELETED").order_by("-published")
+        author_fqid = get_author_fqid(author, request)
 
         if is_local_author:
             pass
-        elif is_local_user and are_friends(author.fqid, request.user.author.fqid):
+        elif is_local_user and are_friends(author_fqid, get_author_fqid(request.user.author, request)):
             pass
-        elif request.user.is_authenticated and is_following(request.user.author.fqid, author.fqid):
+        elif request.user.is_authenticated and is_following(get_author_fqid(request.user.author, request), author_fqid):
             entries = entries.filter(visibility__in=["PUBLIC", "UNLISTED"])
         else:
             entries = entries.filter(visibility="PUBLIC")
