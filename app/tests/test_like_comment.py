@@ -177,6 +177,22 @@ class LikesAPITestCase(TestCase):
         self.assertEqual(data["count"], 1)
         self.assertEqual(len(data["src"]), 1)
 
+    def test_create_like_remote_fqid_does_not_match_local_uuid_collision(self):
+        self.client.force_authenticate(user=self.user)
+        colliding_uuid = uuid.uuid4()
+        Entry.objects.create(
+            uuid=colliding_uuid,
+            author=self.author,
+            title="Local Colliding Entry",
+            visibility="PUBLIC",
+            content="local",
+        )
+        remote_object_fqid = f"http://remote.node/api/authors/{self.author.id}/entries/{colliding_uuid}"
+        url = f"/api/authors/{self.author.id}/like"
+        response = self.client.post(url, {"object": remote_object_fqid}, format="json")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(Like.objects.filter(object=remote_object_fqid).count(), 0)
+
 
 class LikesVisibilityAPITestCase(TestCase):
     """Tests that entry likes follow entry visibility access rules."""

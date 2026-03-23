@@ -1,6 +1,7 @@
 from django.test import TestCase
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
+from urllib.parse import quote
 from app.models import Author
 
 class AuthorsAPITest(TestCase):
@@ -100,6 +101,14 @@ class AuthorsAPITest(TestCase):
         self.assertEqual(data["github"], "http://github.com/user1")
         self.assertEqual(data["profileImage"], "https://example.com/img.png")
         self.assertEqual(data["web"], 'http://testserver/authors/' + str(self.author.id))
+
+    def test_get_single_author_by_fqid_identifier(self):
+        encoded = quote(f"http://testserver/api/authors/{self.author.id}", safe="")
+        url = f"/api/authors/{encoded}/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["id"], f"http://testserver/api/authors/{self.author.id}")
 
     def test_put_single_author(self):
         self.client.login(username="user1", password="password")
