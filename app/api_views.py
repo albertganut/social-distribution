@@ -2990,7 +2990,7 @@ def entry_detail(request, author_serial, entry_serial):
 
         incoming_content_type = data.get("contentType")
         incoming_content = data.get("content") if "content" in data else None
-        is_image_update = incoming_content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG)
+        is_image_update = incoming_content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG, Entry.APP_BASE64)
 
         # Keep PUT behavior consistent with POST:
         # image contentType expects base64 payload in `content`, decoded to image_upload.
@@ -2999,11 +2999,24 @@ def entry_detail(request, author_serial, entry_serial):
                 return JsonResponse({"error": "Image updates require base64 data in `content`."}, status=400)
             try:
                 raw = base64.b64decode(incoming_content)
+                from PIL import Image
+                from io import BytesIO
                 from django.core.files.base import ContentFile
-                ext = "png" if "png" in incoming_content_type else "jpg"
+                
+                image = Image.open(BytesIO(raw))
+                fmt = image.format.lower()
+
+                if not fmt:
+                    return JsonResponse({"error": "Invalid image data"}, status=400)
+                if fmt == "jpeg":
+                    ext = "jpg"
+                else:
+                    ext = fmt
+
                 entry.image_upload.save(f"api_{entry.uuid}.{ext}", ContentFile(raw), save=False)
                 entry.content = ""
                 entry.content_type = incoming_content_type
+
             except Exception:
                 return JsonResponse({"error": "Invalid base64 image payload."}, status=400)
         else:
