@@ -170,7 +170,7 @@ def get_remote_author(foreign_author_id):
         node_base = f"{parsed.scheme}://{parsed.netloc}"
 
         encoded = quote(foreign_author_id, safe='')
-        url = f"{node_base}/api/authors/{encoded}"
+        url = foreign_author_id
 
         node = get_node_for_host(node_base)
         if not node:
