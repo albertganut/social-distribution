@@ -188,7 +188,7 @@ def get_remote_author(foreign_author_id):
 
         timeout = getattr(settings, "FEDERATION_REMOTE_TIMEOUT", 5)
         resp = requests.get(
-            url,
+            foreign_author_id,
             headers={"Accept": "application/json"},
             auth=(username, password),
             timeout=timeout,
@@ -196,7 +196,7 @@ def get_remote_author(foreign_author_id):
         if resp.status_code in [200, 201]:
             return resp.json()
         else:
-            raise False
+            return False
 
     except Exception as e:
         logger.warning(f"Error on GET request on foreign author single api {foreign_author_id}")

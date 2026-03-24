@@ -880,20 +880,29 @@ def handle_inbox_follow(author, follow_obj, request):
     ).exists()
 
     if not already_following:
-    
-        local_follower = Author.objects.filter(fqid = follower_fqid).first()
 
-        if local_follower:
-            follower_id = local_follower.id
-        else:
-            follower_id = None
+        # Create stub Author for remote follower if they don't exist yet
+        if isinstance(follower_obj, dict):
+            parsed = urlparse(follower_fqid)
+            host = follower_obj.get("host") or f"{parsed.scheme}://{parsed.netloc}/api/"
+            Author.objects.get_or_create(
+                fqid=follower_fqid,
+                defaults={
+                    "username": follower_obj.get("displayName") or f"remote-{follower_fqid.split('/')[-1][:8]}",
+                    "display_name": follower_obj.get("displayName"),
+                    "host": host,
+                    "profile_image": follower_obj.get("profileImage"),
+                    "web": follower_obj.get("web"),
+                    "github": follower_obj.get("github"),
+                }
+            )
+        local_follower = Author.objects.filter(fqid=follower_fqid).first()
         Follow.objects.create(
-            follower_id = follower_id,
-            follower_fqid = follower_fqid,
-            followee_id = author.id,
-            followee_fqid = followee_fqid,
+            follower_id=local_follower.id if local_follower else None,
+            follower_fqid=follower_fqid,
+            followee_id=author.id,
+            followee_fqid=followee_fqid,
         )
-
 
 @swagger_auto_schema(
     method='post',
@@ -2352,7 +2361,39 @@ def author_following_user(request, author_serial, foreign_author_fqid):
                     followee_fqid=foreign_author_fqid,
                     defaults={"follower_id": author.id}
                 )
-                return JsonResponse({"following": True, "message":"Sent follow request"})
+            # Create stub for the remote followee so they're findable on our node
+            remote_author_json = get_remote_author(foreign_author_fqid)
+            if remote_author_json and isinstance(remote_author_json, dict):
+                parsed_fqid = urlparse(foreign_author_fqid)
+                host = remote_author_json.get("host") or f"{parsed_fqid.scheme}://{parsed_fqid.netloc}/api/"
+                Author.objects.get_or_create(
+                    fqid=foreign_author_fqid,
+                    defaults={
+                        "username": remote_author_json.get("displayName") or f"remote-{foreign_author_fqid.split('/')[-1][:8]}",
+                        "display_name": remote_author_json.get("displayName"),
+                        "host": host,
+                        "profile_image": remote_author_json.get("profileImage"),
+                        "web": remote_author_json.get("web"),
+                        "github": remote_author_json.get("github"),
+                    }
+                )
+
+            # Backfill: fetch their existing posts into our local DB
+            try:
+                entries_url = f"{node_base}/api/authors/{remote_author_id}/entries"
+                backfill_resp = requests.get(
+                    entries_url,
+                    auth=(node.username, node.get_password_for_outbound()),
+                    headers={"Accept": "application/json"},
+                    timeout=10
+                )
+                if backfill_resp.status_code == 200:
+                    for entry_obj in backfill_resp.json().get("src", []):
+                        handle_inbox_entry(author, entry_obj)
+            except Exception as e:
+                logger.warning("Backfill failed for %s: %s", remote_author_id, e)
+
+            return JsonResponse({"following": True, "message": "Sent follow request"})
 
             else:
                 return JsonResponse({"following": False, "message":"Unable to send follow request"}, status=500)

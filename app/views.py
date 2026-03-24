@@ -582,6 +582,7 @@ def author_followers_view(request, author_serial):
     follow_rows = Follow.objects.filter(followee_fqid=author.fqid).select_related()
     followers = []
     for f in follow_rows:
+        # Check local DB by fqid
         local = Author.objects.filter(fqid=f.follower_fqid).first()
         if local:
             followers.append(local)
