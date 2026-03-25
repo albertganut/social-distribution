@@ -1,0 +1,171 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stored Authors - Admin</title>
+    <link rel="stylesheet" href="{% static 'css/stream.css' %}">
+    <link rel="stylesheet" href="{% static 'css/admin_dashboard.css' %}">
+    <link rel="stylesheet" href="{% static 'css/artiweb.css' %}">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
+    <style>
+        .stored-authors-shell .card { position: relative; z-index: 1; }
+        .stored-authors-shell .admin-table-wrapper { position: relative; overflow-x: auto; }
+        .stored-authors-shell .author-json {
+            font-size: 0.8em;
+            white-space: pre-wrap;
+            word-break: break-word;
+            overflow-wrap: anywhere;
+            display: block;
+        }
+        .stored-authors-shell .filter-form {
+            display: grid;
+            grid-template-columns: 1fr 1fr auto auto;
+            gap: var(--space-md);
+            align-items: end;
+            max-width: 100%;
+        }
+        @media (max-width: 1024px) {
+            .stored-authors-shell .filter-form { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body class="artiweb-admin">
+    <div class="dashboard-container stored-authors-shell">
+        <aside class="sidebar artiweb-sidebar">
+            <div class="sidebar-header">
+                <div class="sidebar-brand">
+                    <div class="sidebar-logo-text">
+                        <span class="sidebar-logo-primary">Social</span>
+                        <span class="sidebar-logo-secondary">Distribution</span>
+                    </div>
+                </div>
+            </div>
+            <nav class="sidebar-nav">
+                <div class="nav-section">
+                    <div class="nav-section-label">Admin</div>
+                    <a href="{% url 'admin_dashboard' %}" class="nav-item"><div class="nav-item-content"><span class="nav-label">Dashboard</span></div></a>
+                    <a href="{% url 'nodes_manage' %}" class="nav-item"><div class="nav-item-content"><span class="nav-label">Remote Nodes</span></div></a>
+                    <a href="{% url 'admin_authors' %}" class="nav-item active">
+                        <div class="nav-item-content"><span class="nav-label">Stored Authors</span></div>
+                        <div class="nav-indicator"></div>
+                    </a>
+                </div>
+                <div class="nav-section">
+                    <div class="nav-section-label">Main</div>
+                    <a href="{% url 'stream' %}" class="nav-item"><div class="nav-item-content"><span class="nav-label">Stream</span></div></a>
+                </div>
+            </nav>
+            <div class="sidebar-footer">
+                <div class="sidebar-user">
+                    <div class="sidebar-user-avatar">{{ user.username|first|upper }}</div>
+                    <div class="sidebar-user-info">
+                        <div class="sidebar-user-name">{{ user.username }}</div>
+                        <div class="sidebar-user-email">Admin</div>
+                    </div>
+                </div>
+                <form action="{% url 'logout' %}" method="post" class="sidebar-logout">
+                    {% csrf_token %}
+                    <button type="submit" class="nav-item nav-item-danger">
+                        <div class="nav-item-content">
+                            <span class="nav-label">Logout</span>
+                        </div>
+                    </button>
+                </form>
+            </div>
+        </aside>
+
+        <main class="main-content admin-dashboard-main artiweb-main">
+            <div class="topbar artiweb-topbar">
+                <div class="topbar-left">
+                    <h1 class="topbar-title">Stored Author Objects</h1>
+                    <p class="topbar-subtitle">All author records currently stored on this node (local and remote).</p>
+                </div>
+                <a href="{% url 'admin_dashboard' %}" class="btn btn-outline btn-sm">Back to Dashboard</a>
+            </div>
+
+            <div class="card admin-users-card" style="margin-bottom: var(--space-lg);">
+                <div class="card-header">
+                    <h2 class="card-title">Search Authors</h2>
+                </div>
+                <form method="get" class="filter-form">
+                    <div class="form-group">
+                        <label class="form-label" for="id_q">Search</label>
+                        <input type="text" id="id_q" name="q" class="form-control" value="{{ q }}" placeholder="Name, username, FQID, host, or web URL">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label" for="id_host">Node Host</label>
+                        <select id="id_host" name="host" class="form-control">
+                            <option value="">All nodes</option>
+                            {% for host in host_options %}
+                            <option value="{{ host }}" {% if selected_host == host %}selected{% endif %}>{{ host }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Apply Filters</button>
+                    <a href="{% url 'admin_authors' %}" class="btn btn-outline">Clear</a>
+                </form>
+            </div>
+
+            <div class="card admin-users-card">
+                <div class="card-header">
+                    <h2 class="card-title">Authors</h2>
+                    <span class="card-count-badge">{{ authors_page.paginator.count }} total</span>
+                </div>
+                <div class="admin-table-wrapper">
+                    <table class="admin-metrics-table">
+                        <thead>
+                            <tr>
+                                <th>Name</th>
+                                <th>Type</th>
+                                <th>Host</th>
+                                <th>Author Object (JSON fields)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for author in authors_page %}
+                            <tr>
+                                <td>
+                                    <strong>{{ author.display_name|default:author.username }}</strong><br>
+                                    <code style="font-size: 0.8em;">{{ author.fqid|default:"(no fqid yet)" }}</code>
+                                </td>
+                                <td>
+                                    {% if author.is_local %}
+                                        <span class="card-count-badge" style="background: #dcfce7; color: #166534;">Local</span>
+                                    {% else %}
+                                        <span class="card-count-badge" style="background: #e0e7ff; color: #3730a3;">Remote</span>
+                                    {% endif %}
+                                </td>
+                                <td><code style="font-size: 0.8em;">{{ author.host|default:"-" }}</code></td>
+                                <td>
+                                    <code class="author-json">
+                                        {"type":"author","id":"{{ author.fqid|default:'' }}","host":"{{ author.host|default:'' }}","displayName":"{{ author.display_name|default:author.username }}","github":"{{ author.github|default:'' }}","profileImage":"{{ author.profile_image|default:'' }}","web":"{{ author.web|default:'' }}"}
+                                    </code>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="4" class="admin-table-empty">No authors match your filters.</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                {% if authors_page.paginator.num_pages > 1 %}
+                <div style="display:flex; gap:8px; align-items:center; justify-content:flex-end; padding: 16px;">
+                    {% if authors_page.has_previous %}
+                    <a class="btn btn-outline btn-sm" href="?q={{ q|urlencode }}&host={{ selected_host|urlencode }}&page={{ authors_page.previous_page_number }}">Previous</a>
+                    {% endif %}
+                    <span style="color: var(--text-secondary);">Page {{ authors_page.number }} of {{ authors_page.paginator.num_pages }}</span>
+                    {% if authors_page.has_next %}
+                    <a class="btn btn-outline btn-sm" href="?q={{ q|urlencode }}&host={{ selected_host|urlencode }}&page={{ authors_page.next_page_number }}">Next</a>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+        </main>
+    </div>
+    <script src="{% static 'js/theme.js' %}"></script>
+</body>
+</html>

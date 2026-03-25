@@ -10,9 +10,13 @@
     <link rel="stylesheet" href="{% static 'css/artiweb.css' %}">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
+    <style>
+        .nodes-manage-shell .card { position: relative; z-index: 1; }
+        .nodes-manage-shell .admin-table-wrapper { position: relative; overflow-x: auto; }
+    </style>
 </head>
 <body class="artiweb-admin">
-    <div class="dashboard-container">
+    <div class="dashboard-container nodes-manage-shell">
         <aside class="sidebar artiweb-sidebar">
             <div class="sidebar-header">
                 <div class="sidebar-brand">
@@ -40,6 +44,12 @@
                             <span class="nav-label">Remote Nodes</span>
                         </div>
                         <div class="nav-indicator"></div>
+                    </a>
+                    <a href="{% url 'admin_authors' %}" class="nav-item">
+                        <div class="nav-item-content">
+                            <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                            <span class="nav-label">Stored Authors</span>
+                        </div>
                     </a>
                 </div>
                 <div class="nav-section">
@@ -104,7 +114,12 @@
                     {% endif %}
                     <div class="form-group">
                         <label class="form-label" for="id_host">Node URL *</label>
-                        <input type="url" name="host" id="id_host" class="form-control" value="{{ form.host.value|default:'' }}" placeholder="https://other-node.com/api/" required>
+                        <input type="url" name="host" id="id_host" class="form-control" value="{{ form.host.value|default:'' }}" placeholder="https://other-node.com/api/" list="node-host-suggestions" required>
+                        <datalist id="node-host-suggestions">
+                            {% for host in node_suggestions %}
+                            <option value="{{ host }}"></option>
+                            {% endfor %}
+                        </datalist>
                         {% if form.host.errors %}<ul class="errorlist">{% for e in form.host.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
                     </div>
                     <div class="form-group">
@@ -127,6 +142,10 @@
                     <h2 class="card-title">Connected Nodes</h2>
                     <span class="card-count-badge">{{ nodes|length }} node{{ nodes|length|pluralize }}</span>
                 </div>
+                <div style="padding: 0 var(--space-lg) var(--space-md) var(--space-lg); max-width: 460px;">
+                    <label class="form-label" for="nodes-search">Search and select node</label>
+                    <input id="nodes-search" type="text" class="form-control" placeholder="Search by host, username, or status...">
+                </div>
                 <div class="admin-table-wrapper">
                     {% if nodes %}
                     <table class="admin-metrics-table">
@@ -140,7 +159,7 @@
                         </thead>
                         <tbody>
                             {% for node in nodes %}
-                            <tr>
+                            <tr data-node-row data-search="{{ node.host|lower }} {{ node.username|lower }} {% if node.is_active %}enabled{% else %}disabled{% endif %}">
                                 <td><code style="font-size: 0.85em;">{{ node.host }}</code></td>
                                 <td>{{ node.username }}</td>
                                 <td>
@@ -177,5 +196,19 @@
         </main>
     </div>
     <script src="{% static 'js/theme.js' %}"></script>
+    <script>
+    (function () {
+        var input = document.getElementById("nodes-search");
+        if (!input) return;
+        var rows = Array.prototype.slice.call(document.querySelectorAll("[data-node-row]"));
+        input.addEventListener("input", function () {
+            var query = (input.value || "").toLowerCase().trim();
+            rows.forEach(function (row) {
+                var hay = row.getAttribute("data-search") || "";
+                row.style.display = (!query || hay.indexOf(query) !== -1) ? "" : "none";
+            });
+        });
+    })();
+    </script>
 </body>
 </html>
