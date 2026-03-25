@@ -98,7 +98,7 @@ class NodeForm(forms.ModelForm):
             url = host.rstrip("/") + "/authors/"
             resp = requests.get(
                 url,
-                auth=(username, password),
+                #auth=(username, password), adding auth to an endpoint that didnt need auth kept returning 403 idk why exactly
                 timeout=8,
                 headers={"Accept": "application/json"},
             )
@@ -127,7 +127,6 @@ class NodeForm(forms.ModelForm):
 
         try:
             resp = requests.get(url,
-                         auth=(username, password),
                          timeout=10,
                          headers={"Accept": "application/json"})
             if resp.status_code != 200:

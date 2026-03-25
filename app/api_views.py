@@ -3,6 +3,7 @@ API views for CMPUT 404 SocialDistribution specification.
 Implements comment endpoints, inbox, and stream/entries with visibility rules.
 """
 import json, base64, uuid, requests, logging
+from rest_framework.permissions import AllowAny
 from datetime import datetime
 from urllib.parse import urlparse
 from django.http import JsonResponse
@@ -15,7 +16,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from .models import Author, Entry, Comment, Like, Follow, Node, FollowRequest2
 from urllib.parse import unquote
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
 from app.federation import (
@@ -2011,6 +2012,7 @@ def authors_list(request):
         )
     }
 )
+@permission_classes([AllowAny])
 @api_view(['GET', 'PUT'])
 def author_detail(request, author_identifier):
     """
