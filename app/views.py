@@ -10,6 +10,7 @@ from django.http import HttpResponseForbidden, HttpResponse
 from django.views.decorators.http import require_POST
 from django.db import transaction
 from django.db.models import Count, Max, Q
+from django.core.paginator import Paginator
 from .models import Entry, Author, EntryImage, Follow, FollowRequest, Like, Comment, Node
 from .forms import EntryForm, AuthorProfileForm, NodeForm
 from app.federation import try_push_entry_to_remote_followers, post_to_remote_inbox, get_node_for_host
@@ -565,7 +566,20 @@ def nodes_manage_view(request):
                 messages.warning(request, "Node not found.")
                 return redirect("nodes_manage")
 
-    return render(request, "nodes_manage.html", {"nodes": nodes, "form": form})
+    node_suggestions = list(
+        Author.objects.exclude(host__isnull=True)
+        .exclude(host="")
+        .values_list("host", flat=True)
+        .distinct()
+    )
+    node_suggestions.extend(nodes.values_list("host", flat=True))
+    node_suggestions = sorted(set(h.rstrip("/") + "/" for h in node_suggestions if h))
+
+    return render(
+        request,
+        "nodes_manage.html",
+        {"nodes": nodes, "form": form, "node_suggestions": node_suggestions},
+    )
 
 
 @login_required
@@ -599,6 +613,53 @@ def node_edit_view(request, node_id):
         form = NodeForm(instance=node)
 
     return render(request, "node_edit.html", {"form": form, "node": node})
+
+
+@login_required
+def admin_authors_view(request):
+    """
+    Admin-only directory of all author objects stored on this node.
+    Includes local + remote authors, with server-side search, host filter, and pagination.
+    """
+    if not (request.user.is_staff or request.user.is_superuser):
+        return redirect("stream")
+
+    query = (request.GET.get("q") or "").strip()
+    selected_host = (request.GET.get("host") or "").strip()
+    page_number = request.GET.get("page", "1")
+
+    authors_qs = Author.objects.all().order_by("display_name", "username")
+    if query:
+        authors_qs = authors_qs.filter(
+            Q(display_name__icontains=query)
+            | Q(username__icontains=query)
+            | Q(fqid__icontains=query)
+            | Q(host__icontains=query)
+            | Q(web__icontains=query)
+        )
+    if selected_host:
+        authors_qs = authors_qs.filter(host=selected_host)
+
+    paginator = Paginator(authors_qs, 25)
+    authors_page = paginator.get_page(page_number)
+    host_options = (
+        Author.objects.exclude(host__isnull=True)
+        .exclude(host="")
+        .values_list("host", flat=True)
+        .distinct()
+        .order_by("host")
+    )
+
+    return render(
+        request,
+        "stored_authors.html",
+        {
+            "authors_page": authors_page,
+            "q": query,
+            "selected_host": selected_host,
+            "host_options": host_options,
+        },
+    )
 
 
 def author_followers_view(request, author_serial):
