@@ -429,12 +429,48 @@ def forward_to_inbox(comment_obj, target_author_fqid, request):
 
 
 @swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "List all comments made by an author across entries. For remote callers, only comments on PUBLIC or UNLISTED entries are included."
+    ),
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
+    ],
+    responses={
+        200: openapi.Response(
+            'Paginated comments by author',
+            examples={"application/json": {
+                "type": "comments",
+                "id": "http://testserver/api/authors/111/commented",
+                "page_number": 1,
+                "size": 5,
+                "count": 3,
+                "src": [
+                    {
+                        "type": "comment",
+                        "id": "http://testserver/api/authors/111/commented/xyz-456",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "comment": "Great post!",
+                        "contentType": "text/plain",
+                        "published": "2024-03-14T11:00:00.000Z",
+                        "entry": "http://testserver/api/authors/222/entries/uuid",
+                        "web": "http://testserver/entry/uuid/",
+                        "likes": {"type": "likes", "id": "http://testserver/api/authors/111/commented/xyz-456/likes", "page_number": 1, "size": 50, "count": 0, "src": []}
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Author not found', examples={"application/json": {"error": "Author not found"}})
+    }
+)
+@swagger_auto_schema(
     method='post',
     operation_description=(
         "Create a comment on an entry or reply to another comment.\n\n"
         "**Authentication:** Required. Use HTTP Basic Auth or session.\n\n"
         "**Visibility rules:** PUBLIC/UNLISTED entries — anyone can comment. FRIENDS entries — only friends of the post author.\n\n"
-        "**Top-level comment:** Provide `entry` (entry FQID). **Reply:** Provide `parent` (parent comment FQID).\n\n"
+        "**Top-level comment:** Provide `entry` (entry FQID). **Reply:** Provide `parent` (parent comment FQID). `inReplyTo` is also accepted as an alias for `parent`.\n\n"
         "**contentType:** Must be `text/plain` or `text/markdown`. Max 2000 characters."
     ),
     request_body=openapi.Schema(
@@ -444,6 +480,7 @@ def forward_to_inbox(comment_obj, target_author_fqid, request):
             'type': openapi.Schema(type=openapi.TYPE_STRING, default='comment'),
             'entry': openapi.Schema(type=openapi.TYPE_STRING, description='Entry FQID (for top-level)'),
             'parent': openapi.Schema(type=openapi.TYPE_STRING, description='Parent comment FQID (for replies)'),
+            'inReplyTo': openapi.Schema(type=openapi.TYPE_STRING, description='Alias for parent comment FQID (for replies)'),
             'comment': openapi.Schema(type=openapi.TYPE_STRING),
             'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
         },
@@ -465,7 +502,8 @@ def forward_to_inbox(comment_obj, target_author_fqid, request):
                 "contentType": "text/plain",
                 "published": "2024-03-14T12:00:00.000Z",
                 "entry": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-                "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+                "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/",
+                "likes": {"type": "likes", "id": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/commented/abc123/likes", "page_number": 1, "size": 50, "count": 0, "src": []}
             }}
         ),
         200: openapi.Response('Duplicate comment — returns existing comment (same author, text, entry within 5 seconds)'),
@@ -1195,7 +1233,8 @@ def inbox(request, author_serial):
     operation_description=(
         "List comments on an entry by author serial and entry UUID. Supports pagination and nested (threaded) format.\n\n"
         "**Visibility:** PUBLIC/UNLISTED — anyone. FRIENDS — only entry author, their friends, or comment authors.\n\n"
-        "**Query params:** `page` (default 1), `size` (default 5), `nested=true` for threaded output without pagination."
+        "**Query params:** `page` (default 1), `size` (default 5), `nested=true` for threaded output without pagination.\n\n"
+        "**Nested response shape:** when `nested=true`, response includes `type`, `id`, `count`, `src` and omits `page_number` and `size`."
     ),
     manual_parameters=[
         openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
