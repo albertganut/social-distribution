@@ -124,10 +124,10 @@ class NodeForm(forms.ModelForm):
         instance = super().save(commit=False)
         password = self.cleaned_data.get('password')
         if instance.pk:
+            # save host and username first
+            instance.save(update_fields=['host', 'username'])
             if password:
                 instance.set_password_encrypted(password)
-            else:
-                instance.save(update_fields=['host', 'username'])
         else:
             if not password:
                 raise ValidationError("Password is required when adding a new node.")
