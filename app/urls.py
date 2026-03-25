@@ -37,6 +37,7 @@ urlpatterns = [
     
     # POST /api/authors/{AUTHOR_SERIAL}/inbox
     path('api/authors/<uuid:author_serial>/inbox/', api_views.inbox, name='inbox'),
+    path('api/authors/<uuid:author_serial>/inbox', api_views.inbox),
     
     # GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/', api_views.get_entry_comments, name='entry_comments'),
