@@ -1,5 +1,4 @@
-import base64
-import threading
+import base64, threading, logging
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
 from django.contrib.auth import login, authenticate, logout
@@ -13,6 +12,10 @@ from django.db import transaction
 from django.db.models import Count, Max, Q
 from .models import Entry, Author, EntryImage, Follow, FollowRequest, Like, Comment, Node
 from .forms import EntryForm, AuthorProfileForm, NodeForm
+from app.federation import try_push_entry_to_remote_followers, post_to_remote_inbox, get_node_for_host
+from app.api_views import serialize_author, serialize_follow_request
+
+logger = logging.getLogger(__name__)
 
 def is_follower(viewer, author):
     '''Helper function to check if the logged-in user is a follower of the given author.'''
@@ -27,6 +30,25 @@ def authors_are_friends(author1, author2):
         and
         Follow.objects.filter(follower_fqid=author2.fqid, followee_fqid=author1.fqid).exists()
     )
+
+def serialize_remote_author(request, author):
+    """
+    Serialize remote author to API format.
+    """
+
+    profile_image = author.profile_image
+    if profile_image and profile_image.startswith("/"):
+        profile_image = request.build_absolute_uri(profile_image)
+
+    return {
+        "type": "author",
+        "id": author.fqid,
+        "host": author.host,
+        "displayName": author.display_name or author.username,
+        "github": author.github,
+        "profileImage": profile_image,
+        "web": author.web,
+    }
     
 #story #9: make entries
 @login_required
@@ -55,7 +77,6 @@ def create_entry(request):
                 for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
                     EntryImage.objects.create(entry=entry, image=f, order=idx)
             # Push to remote followers (federation)
-            from app.federation import try_push_entry_to_remote_followers
             try_push_entry_to_remote_followers(entry, request)
             return redirect('stream')
     else:
@@ -657,7 +678,6 @@ def pending_approval_view(request):
 @login_required
 def edit_profile_view(request, pk):
 
-
     author = get_object_or_404(Author, id=pk)
 
     #Security check to ensure users cannot edit others profiles
@@ -677,20 +697,17 @@ def edit_profile_view(request, pk):
     return render(request, "edit_profile_view.html", {"form": form, "author": author, "entries": entries})
 
 
-
 #US #17 Authors can delete their posts (soft delete by setting visibility to DELETED)
 @login_required
 @require_POST
 def delete_entry_view(request, pk):
     entry = get_object_or_404(Entry, pk=pk)
-    current_author = Author.objects.first()  # TODO: replace with auth
 
     if entry.author.user != request.user:
         return HttpResponseForbidden("You cannot delete someone else's post.")
 
     entry.visibility = "DELETED"
     entry.save()
-    from app.federation import try_push_entry_to_remote_followers
     try_push_entry_to_remote_followers(entry, request)
     return redirect("author_profile", author_serial=entry.author.id)
 
@@ -699,7 +716,7 @@ def delete_entry_view(request, pk):
 @require_POST
 def follow_author_view(request, author_serial):
     """
-    Handles follow/unfollow for local authors.
+    Handles follow/unfollow for authors.
     - If already following: unfollows immediately.
     - If a pending follow request exists: cancels it.
     - Otherwise: creates a FollowRequest (issue #38 — target must approve it).
@@ -714,7 +731,7 @@ def follow_author_view(request, author_serial):
     # ensure both authors have FQIDs
     if not current_author.fqid or not current_author.host or not current_author.web:
         assign_author_urls(current_author, request)
-    if not target_author.fqid or not target_author.host or not target_author.web:
+    if not target_author.fqid: # target_author might be a remote, in which case its fqid would always be set
         assign_author_urls(target_author, request)
 
     # if already following, unfollow
@@ -735,8 +752,35 @@ def follow_author_view(request, author_serial):
         existing_request.delete()
         return redirect("author_profile", author_serial=author_serial)
 
-    # otherwise, send a new follow request
-    FollowRequest.objects.create(requester=current_author, target=target_author)
+    # otherwise, send a new follow request, and if they are a remote author send the request to their node and just show them as following
+
+    if target_author.host.rstrip("/") == current_author.host.rstrip("/"):
+        FollowRequest.objects.create(requester=current_author, target=target_author)
+    else:
+        node = get_node_for_host(target_author.host)
+
+        if not node or not target_author.fqid:
+            logger.warning(f"Failed to find remote node or remote author fqid not set - follow_author_view: node = {str(node)}")
+
+            return redirect("author_profile", author_serial=author_serial)
+
+        if node.host[-1] == "/":
+            node.host += "/"
+        remote_author_serial = target_author.fqid.rstrip("/").split("/")[-1] # assumption that this is what fqid's look like for other groups - may need to revisit
+        url = f"{node.host}authors/{remote_author_serial}/inbox"
+
+        payload = serialize_follow_request(serialize_author(current_author), serialize_remote_author(target_author))
+
+        if post_to_remote_inbox(node, url, payload):
+            Follow.objects.get_or_create(
+                follower_fqid=current_author.fqid,
+                followee_fqid=target_author.fqid
+            )
+        else:
+            # failed to send request to their node
+            logger.warning(f"Failed to send follow request - follow_author_view: node = {str(node)}")
+            pass
+
     return redirect("author_profile", author_serial=author_serial)
 
 
@@ -761,6 +805,7 @@ def approve_follow_request_view(request, author_serial, request_id):
     # ensure both have FQIDs before creating the Follow
     if not requester.fqid:
         assign_author_urls(requester, request)
+
     if not target.fqid:
         assign_author_urls(target, request)
 
@@ -834,7 +879,6 @@ def edit_entry_view(request, pk):
                 add_images = request.FILES.getlist('additional_images', [])
                 for idx, f in enumerate(add_images):
                     EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
-            from app.federation import try_push_entry_to_remote_followers
             try_push_entry_to_remote_followers(entry, request)
             return redirect("entry_detail", pk=entry.uuid)
     else:

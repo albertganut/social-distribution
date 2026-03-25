@@ -2,7 +2,7 @@
 API views for CMPUT 404 SocialDistribution specification.
 Implements comment endpoints, inbox, and stream/entries with visibility rules.
 """
-import json, base64, uuid, requests
+import json, base64, uuid, requests, logging
 from datetime import datetime
 from urllib.parse import urlparse
 from django.http import JsonResponse
@@ -25,6 +25,7 @@ from app.federation import (
     try_push_entry_to_remote_followers,
 )
 
+logger = logging.getLogger(__name__)
 
 def get_authenticated_author(request):
     """
