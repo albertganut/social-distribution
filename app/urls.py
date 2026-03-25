@@ -34,32 +34,49 @@ urlpatterns = [
     # API endpoints for comments and inbox
     # POST /api/authors/{AUTHOR_SERIAL}/commented
     path('api/authors/<uuid:author_serial>/commented/', api_views.create_comment, name='create_comment'),
-    
+    path('api/authors/<uuid:author_serial>/commented', api_views.create_comment),
+
     # POST /api/authors/{AUTHOR_SERIAL}/inbox
     path('api/authors/<uuid:author_serial>/inbox/', api_views.inbox, name='inbox'),
     path('api/authors/<uuid:author_serial>/inbox', api_views.inbox),
     
     # GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/', api_views.get_entry_comments, name='entry_comments'),
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments', api_views.get_entry_comments),
+
     # GET /api/authors/.../entries/.../likes (entry likes)
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/likes/', api_views.get_entry_likes, name='entry_likes'),
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/likes', api_views.get_entry_likes),
+
     # GET /api/authors/.../entries/.../comments/{COMMENT_FQID}/likes (must be before single comment)
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/<path:comment_fqid_encoded>/likes/', api_views.get_comment_likes, name='comment_likes'),
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/<path:comment_fqid_encoded>/likes', api_views.get_comment_likes),
+    
     # GET /api/authors/.../entries/.../comments/{COMMENT_FQID}
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/<path:comment_fqid_encoded>/', api_views.get_single_comment, name='single_comment'),
-    # GET /api/entries/{ENTRY_FQID}/comments (FQID can contain slashes, so use re_path)
-    re_path(r'^api/entries/(?P<entry_fqid_encoded>.+)/comments/$', api_views.get_entry_comments_by_fqid, name='entry_comments_by_fqid'),
-    # GET /api/authors/{AUTHOR_SERIAL}/liked, GET .../liked/{LIKE_SERIAL}
-    path('api/authors/<uuid:author_serial>/liked', api_views.get_author_liked, name='author_liked'),
-    path('api/authors/<uuid:author_serial>/liked/<path:like_serial_encoded>', api_views.get_single_like, name='single_like'),
-    # POST /api/authors/{AUTHOR_SERIAL}/like - create a like (object = entry or comment FQID)
-    path('api/authors/<uuid:author_serial>/like', api_views.create_like, name='create_like'),
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/<path:comment_fqid_encoded>', api_views.get_single_comment),
     
+    # GET /api/entries/{ENTRY_FQID}/comments (FQID can contain slashes, so use re_path)
+    re_path(r'^api/entries/(?P<entry_fqid_encoded>.+)/comments/?$', api_views.get_entry_comments_by_fqid, name='entry_comments_by_fqid'),
+
+    # GET /api/authors/{AUTHOR_SERIAL}/liked, GET .../liked/{LIKE_SERIAL}
+    path('api/authors/<uuid:author_serial>/liked/', api_views.get_author_liked, name='author_liked'),
+    path('api/authors/<uuid:author_serial>/liked', api_views.get_author_liked),
+
+    # GET .../liked/{LIKE_SERIAL} (must be after .../liked/ to avoid conflict)
+    path('api/authors/<uuid:author_serial>/liked/<path:like_serial_encoded>/', api_views.get_single_like, name='single_like'),
+    path('api/authors/<uuid:author_serial>/liked/<path:like_serial_encoded>', api_views.get_single_like),
+
+    # POST /api/authors/{AUTHOR_SERIAL}/like - create a like (object = entry or comment FQID)
+    path('api/authors/<uuid:author_serial>/like/', api_views.create_like, name='create_like'),
+    path('api/authors/<uuid:author_serial>/like', api_views.create_like),
+
     # GET /api/stream
     path('api/stream/', api_views.stream_api, name='stream_api'),
+    path('api/stream', api_views.stream_api),
     # GET /api/entries/counts?uuids=... - batch like/comment counts for stream cards
     path('api/entries/counts/', api_views.get_entries_counts, name='entries_counts'),
-    
+    path('api/entries/counts', api_views.get_entries_counts),
 
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
@@ -91,28 +108,35 @@ urlpatterns = [
     ### AUTHORS API
     # GET collection of authors (local/remote)
     path("api/authors/", api_views.authors_list, name = "authors_list"),
+    path("api/authors", api_views.authors_list),
 
     ### SINGLE AUTHORS API
     # GET/PUT a single author by UUID (local - GET PUT, remote - GET)
     path("api/authors/<uuid:author_identifier>/", api_views.author_detail, name = "author_detail"),
+    path("api/authors/<uuid:author_identifier>", api_views.author_detail),
 
     ### FOLLOWING API
     # GET a list of authors who author_serial is following (local)
     path("api/authors/<uuid:author_serial>/following/", api_views.author_following, name = "author_following"),
+    path("api/authors/<uuid:author_serial>/following", api_views.author_following),
 
     # DELETE/GET/PUT check, create, or delete a follow on a specific user (local)
     path("api/authors/<uuid:author_serial>/following/<path:foreign_author_fqid>/", api_views.author_following_user, name = "author_following_user"),
+    path("api/authors/<uuid:author_serial>/following/<path:foreign_author_fqid>", api_views.author_following_user),
 
     ### FOLLOWERS API
     # GET a list of authors who are following author_serial (local)
     path("api/authors/<uuid:author_serial>/followers/", api_views.author_followers, name="author_followers"),
+    path("api/authors/<uuid:author_serial>/followers", api_views.author_followers),
 
     # GET/PUT/DELETE a specific follower relationship (local - GET PUT DELETE, remote - GET)
     path("api/authors/<uuid:author_serial>/followers/<path:foreign_author_fqid>/", api_views.author_followers_user, name="author_followers_user"),
+    path("api/authors/<uuid:author_serial>/followers/<path:foreign_author_fqid>", api_views.author_followers_user),
 
     ### FOLLOW REQUEST API
     # GET the list of authors that want to follow author_serial (local)
     path("api/authors/<uuid:author_serial>/follow_requests/", api_views.author_follow_requests, name = "author_follow_requests"),
+    path("api/authors/<uuid:author_serial>/follow_requests", api_views.author_follow_requests),
 
     # POST send a follow request to author_serial
     # Uses api/authors/<uuid:author_serial>/inbox
@@ -120,17 +144,20 @@ urlpatterns = [
     ### ENTRIES API
     # GET/PUT/DELETE a single entry by serial (spec: authors cannot modify others' entries) (local - GET DELETE PUT, remote - GET)
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/', api_views.entry_detail, name='entry_detail'),
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>', api_views.entry_detail),
 
     # GET the public entry whose URL is entry_fqid (friends only must be authenticated) (local)
     path("api/entries/<path:entry_fqid>/", api_views.entry_by_fqid, name = "entry_by_fqid"),
+    path("api/entries/<path:entry_fqid>", api_views.entry_by_fqid),
 
     # GET/POST creation url if post, get recent entries from author if get (local - GET POST, remote - GET)
     path('api/authors/<uuid:author_serial>/entries/', api_views.author_entries, name='author_entries'),
+    path('api/authors/<uuid:author_serial>/entries', api_views.author_entries),
 
     ### IMAGE ENTRIES
 
     ### COMMENTS API
 
     # SINGLE AUTHOR API by FQID (must stay after nested /api/authors/... routes)
-    re_path(r'^api/authors/(?P<author_identifier>.+)/$', api_views.author_detail, name='author_detail_fqid'),
+    re_path(r'^api/authors/(?P<author_identifier>.+?)/?$', api_views.author_detail, name='author_detail_fqid'),
 ]
