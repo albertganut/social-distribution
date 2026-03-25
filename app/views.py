@@ -509,7 +509,11 @@ def nodes_manage_view(request):
                         form.cleaned_data.get("password", ""),
                     )
                     if ok:
-                        messages.success(request, f"Node added successfully. {msg}")
+                        add_author_success, add_authors_msg = form.add_authors(node.host, node.username, form.cleaned_data.get("password", ""))
+                        if add_author_success:
+                            messages.success(request, f"Node added successfully and remote authors added locally {msg} {add_authors_msg}")
+                        else:
+                            messages.success(request, f"Node added successfully but remote authors not added locally {msg} {add_authors_msg}")
                     else:
                         messages.warning(
                             request,
@@ -530,6 +534,8 @@ def nodes_manage_view(request):
                     Q(follower_fqid__startswith=host_base) |    # To also remove follows where the remote node is the follower
                     Q(followee_fqid__startswith=host_base)
                 )
+
+                # delete local copies of authors?
 
                 removed = follow_qs.count()
                 follow_qs.delete()

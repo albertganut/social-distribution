@@ -120,6 +120,55 @@ class NodeForm(forms.ModelForm):
         except Exception as e:
             return False, str(e)[:120]
 
+    def add_authors(self, host, username, password):
+        created_count = 0
+        skipped_count = 0
+        url = host.rstrip("/") + "/authors/"
+
+        try:
+            resp = requests.get(url,
+                         auth=(username, password),
+                         timeout=10,
+                         headers={"Accept": "application/json"})
+            if resp.status_code != 200:
+                return False, f"Unable to connect to node: status code {resp.status_code}"
+            
+            data = resp.json()
+            authors_list = data.get("authors",[])
+
+            for author_json in authors_list:
+                try:
+                    author_fqid = author_json.get("id", "")
+                    if not author_fqid:
+                        # malformed author object
+                        skipped_count += 1
+                        continue
+                    remote_author, created = Author.objects.get_or_create(
+                        fqid=author_fqid,
+                        defaults={
+                            "username": author_json.get("username") or author_json.get("displayName") or f"remote-{author_json.split('/')[-1][:8]}",
+                            "display_name": author_json.get("displayName"),
+                            "host": author_json.get("host") or host,
+                            "profile_image": author_json.get("profileImage"),
+                            "web": author_json.get("web"),
+                            "github": author_json.get("github"),
+                            "is_local": False
+                        }
+                    )
+                    if created:
+                        created_count += 1
+                    else:
+                        skipped_count += 1
+                except Exception as e:
+                    # malformed or incomplete author object
+                    skipped_count += 1
+                    continue
+
+        except Exception as e:
+            return False, "Unable to add author objects locally when adding node"
+        
+        return True, f"Created {created_count} authors and skipped creating {skipped_count} authors"
+
     def save(self, commit=True):
         instance = super().save(commit=False)
         password = self.cleaned_data.get('password')

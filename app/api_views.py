@@ -803,6 +803,7 @@ def handle_inbox_entry(recipient_author, entry_obj):
             "profile_image": author_obj.get("profileImage"),
             "web": author_obj.get("web"),
             "github": author_obj.get("github"),
+            "is_local": False
         },
     )
 
@@ -895,6 +896,7 @@ def handle_inbox_follow(author, follow_obj, request):
                     "profile_image": follower_obj.get("profileImage"),
                     "web": follower_obj.get("web"),
                     "github": follower_obj.get("github"),
+                    "is_local": False
                 }
             )
         local_follower = Author.objects.filter(fqid=follower_fqid).first()
@@ -2375,6 +2377,7 @@ def author_following_user(request, author_serial, foreign_author_fqid):
                             "profile_image": remote_author_json.get("profileImage"),
                             "web": remote_author_json.get("web"),
                             "github": remote_author_json.get("github"),
+                            "is_local": False
                         }
                     )
 

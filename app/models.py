@@ -21,7 +21,7 @@ class Author(models.Model):
     profile_description = models.CharField(max_length = 300, blank = True, null = True) # starts blank and gets filled in if the Author edits their profile
     # Node admin approval: new signups are pending until an admin approves (prevents spambots/unwanted users)
     is_approved = models.BooleanField(default=False, help_text="If False, user cannot use the node until an admin approves.")
-
+    is_local = models.BooleanField(default=True)
     def save(self, *args, **kwargs):
         if not self.fqid and self.host:
             base_host = self.host.rstrip("/") + "/" # ensure host ends with a single slash
