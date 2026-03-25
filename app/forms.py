@@ -154,6 +154,7 @@ class NodeForm(forms.ModelForm):
                             "is_local": False
                         }
                     )
+                    print(remote_author.id)
                     if created:
                         created_count += 1
                     else:

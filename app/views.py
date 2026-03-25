@@ -770,12 +770,12 @@ def follow_author_view(request, author_serial):
 
             return redirect("author_profile", author_serial=author_serial)
 
-        if node.host[-1] == "/":
+        if node.host[-1] != "/":
             node.host += "/"
         remote_author_serial = target_author.fqid.rstrip("/").split("/")[-1] # assumption that this is what fqid's look like for other groups - may need to revisit
         url = f"{node.host}authors/{remote_author_serial}/inbox"
 
-        payload = serialize_follow_request(serialize_author(current_author), serialize_remote_author(target_author))
+        payload = serialize_follow_request(serialize_author(current_author, request), serialize_remote_author(request, target_author))
 
         if post_to_remote_inbox(node, url, payload):
             Follow.objects.get_or_create(

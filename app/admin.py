@@ -15,7 +15,7 @@ class EntryAdmin(admin.ModelAdmin):
 
 @admin.register(Author)
 class AuthorAdmin(admin.ModelAdmin):
-    list_display = ("username", "display_name", "is_approved", "host", "user")
+    list_display = ("username", "display_name", "is_approved", "host", "user", "id")
     list_filter = ("is_approved",)
     list_editable = ("is_approved",)
     search_fields = ("username", "display_name", "user__email")

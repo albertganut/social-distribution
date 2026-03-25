@@ -14,7 +14,7 @@ from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from .models import Author, Entry, Comment, Like, Follow, Node, FollowRequest2
+from .models import Author, Entry, Comment, Like, Follow, Node, FollowRequest, FollowRequest2
 from urllib.parse import unquote
 from rest_framework.decorators import api_view, permission_classes
 from drf_yasg.utils import swagger_auto_schema
@@ -874,6 +874,7 @@ def handle_inbox_follow(author, follow_obj, request):
     followee_fqid = get_author_fqid(author, request)
 
     if not follower_fqid or not followee_fqid:
+        # malformed request
         return
 
     # check if already following
@@ -888,7 +889,7 @@ def handle_inbox_follow(author, follow_obj, request):
         if isinstance(follower_obj, dict):
             parsed = urlparse(follower_fqid)
             host = follower_obj.get("host") or f"{parsed.scheme}://{parsed.netloc}/api/"
-            Author.objects.get_or_create(
+            remote_author, created = Author.objects.get_or_create(
                 fqid=follower_fqid,
                 defaults={
                     "username": follower_obj.get("displayName") or f"remote-{follower_fqid.split('/')[-1][:8]}",
@@ -900,13 +901,10 @@ def handle_inbox_follow(author, follow_obj, request):
                     "is_local": False
                 }
             )
-        local_follower = Author.objects.filter(fqid=follower_fqid).first()
-        Follow.objects.create(
-            follower_id=local_follower.id if local_follower else None,
-            follower_fqid=follower_fqid,
-            followee_id=author.id,
-            followee_fqid=followee_fqid,
-        )
+            FollowRequest.objects.get_or_create(
+                requester = remote_author,
+                target = author
+            )
 
 @swagger_auto_schema(
     method='post',
@@ -1892,7 +1890,7 @@ def authors_list(request):
     **Responses:**
     - `200 OK`: Returns paginated authors list.
     """
-    authors = Author.objects.all().order_by('id') # get all the authors from the DB
+    authors = Author.objects.filter(is_local=True).order_by('id') # get all the authors from the DB
 
     page = int(request.GET.get("page", 1))
     size = int(request.GET.get("size", 5))
