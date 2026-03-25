@@ -3228,9 +3228,9 @@ def author_entries(request, author_serial):
 
         if is_local_author:
             pass
-        elif is_local_user and are_friends(author_fqid, get_author_fqid(request.user.author, request)):
+        elif is_local_user and hasattr(request.user, 'author') and request.user.author and are_friends(author_fqid, get_author_fqid(request.user.author, request)):
             pass
-        elif request.user.is_authenticated and is_following(get_author_fqid(request.user.author, request), author_fqid):
+        elif request.user.is_authenticated and hasattr(request.user, 'author') and request.user.author and is_following(get_author_fqid(request.user.author, request), author_fqid):
             entries = entries.filter(visibility__in=["PUBLIC", "UNLISTED"])
         else:
             entries = entries.filter(visibility="PUBLIC")
