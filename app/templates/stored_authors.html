@@ -45,11 +45,13 @@
             </div>
             <nav class="sidebar-nav">
                 <div class="nav-section">
-                    <div class="nav-section-label">Admin</div>
+                    <div class="nav-section-label">Shared</div>
+                    {% if user.is_staff or user.is_superuser %}
                     <a href="{% url 'admin_dashboard' %}" class="nav-item"><div class="nav-item-content"><span class="nav-label">Dashboard</span></div></a>
                     <a href="{% url 'nodes_manage' %}" class="nav-item"><div class="nav-item-content"><span class="nav-label">Remote Nodes</span></div></a>
+                    {% endif %}
                     <a href="{% url 'admin_authors' %}" class="nav-item active">
-                        <div class="nav-item-content"><span class="nav-label">Stored Authors</span></div>
+                        <div class="nav-item-content"><span class="nav-label">Shared Authors</span></div>
                         <div class="nav-indicator"></div>
                     </a>
                 </div>
@@ -82,10 +84,14 @@
         <main class="main-content admin-dashboard-main artiweb-main">
             <div class="topbar artiweb-topbar">
                 <div class="topbar-left">
-                    <h1 class="topbar-title">Stored Author Objects</h1>
-                    <p class="topbar-subtitle">All author records currently stored on this node (local and remote).</p>
+                    <h1 class="topbar-title">Shared Authors</h1>
+                    <p class="topbar-subtitle">Browse local and remote author records known by this node.</p>
                 </div>
+                {% if user.is_staff or user.is_superuser %}
                 <a href="{% url 'admin_dashboard' %}" class="btn btn-outline btn-sm">Back to Dashboard</a>
+                {% else %}
+                <a href="{% url 'stream' %}" class="btn btn-outline btn-sm">Back to Stream</a>
+                {% endif %}
             </div>
 
             <div class="card admin-users-card" style="margin-bottom: var(--space-lg);">
@@ -124,6 +130,7 @@
                                 <th>Type</th>
                                 <th>Host</th>
                                 <th>Author Object (JSON fields)</th>
+                                <th>Follow</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -146,9 +153,27 @@
                                         {"type":"author","id":"{{ author.fqid|default:'' }}","host":"{{ author.host|default:'' }}","displayName":"{{ author.display_name|default:author.username }}","github":"{{ author.github|default:'' }}","profileImage":"{{ author.profile_image|default:'' }}","web":"{{ author.web|default:'' }}"}
                                     </code>
                                 </td>
+                                <td>
+                                    {% if author.can_follow %}
+                                        <form method="post" action="{% url 'follow_author' author.id %}">
+                                            {% csrf_token %}
+                                            {% if author.is_following %}
+                                            <button type="submit" class="btn btn-outline btn-sm">Unfollow</button>
+                                            {% elif author.has_pending_request %}
+                                            <button type="submit" class="btn btn-outline btn-sm">Cancel Request</button>
+                                            {% else %}
+                                            <button type="submit" class="btn btn-primary btn-sm">Follow</button>
+                                            {% endif %}
+                                        </form>
+                                    {% elif current_author and author.id == current_author.id %}
+                                        <span class="card-count-badge">You</span>
+                                    {% else %}
+                                        <span style="color: var(--text-secondary);">-</span>
+                                    {% endif %}
+                                </td>
                             </tr>
                             {% empty %}
-                            <tr><td colspan="4" class="admin-table-empty">No authors match your filters.</td></tr>
+                            <tr><td colspan="5" class="admin-table-empty">No authors match your filters.</td></tr>
                             {% endfor %}
                         </tbody>
                     </table>

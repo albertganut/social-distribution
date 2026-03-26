@@ -618,8 +618,9 @@ def node_edit_view(request, node_id):
 @login_required
 def admin_authors_view(request):
     """
-    Authenticated directory of all author objects stored on this node.
-    Includes local + remote authors, with server-side search, host filter, and pagination.
+    Authenticated shared-author directory for all approved users.
+    Includes local + remote authors, with server-side search, host filter, pagination,
+    and follow-state metadata for quick follow/unfollow actions from the table.
     """
     query = (request.GET.get("q") or "").strip()
     selected_host = (request.GET.get("host") or "").strip()
@@ -639,6 +640,26 @@ def admin_authors_view(request):
 
     paginator = Paginator(authors_qs, 25)
     authors_page = paginator.get_page(page_number)
+    current_author = getattr(request.user, "author", None)
+    following_fqids = set()
+    pending_target_ids = set()
+    if current_author:
+        if not current_author.fqid or not current_author.host or not current_author.web:
+            assign_author_urls(current_author, request)
+        following_fqids = set(
+            Follow.objects.filter(follower_fqid=current_author.fqid)
+            .exclude(followee_fqid__isnull=True)
+            .values_list("followee_fqid", flat=True)
+        )
+        pending_target_ids = set(
+            FollowRequest.objects.filter(requester=current_author).values_list("target_id", flat=True)
+        )
+
+    for listed_author in authors_page.object_list:
+        listed_author.can_follow = bool(current_author and listed_author.id != current_author.id and listed_author.fqid)
+        listed_author.is_following = bool(listed_author.fqid and listed_author.fqid in following_fqids)
+        listed_author.has_pending_request = bool(listed_author.id in pending_target_ids)
+
     host_options = (
         Author.objects.exclude(host__isnull=True)
         .exclude(host="")
@@ -655,6 +676,7 @@ def admin_authors_view(request):
             "q": query,
             "selected_host": selected_host,
             "host_options": host_options,
+            "current_author": current_author,
         },
     )
 

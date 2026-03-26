@@ -2,7 +2,7 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth.models import User
 
-from app.models import Author
+from app.models import Author, Follow
 
 
 class SharedAuthorsPageAccessTestCase(TestCase):
@@ -40,6 +40,30 @@ class SharedAuthorsPageAccessTestCase(TestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
         self.assertIn("Alice Author", response.content.decode())
+        self.assertIn("Shared Authors", response.content.decode())
+
+    def test_non_admin_can_follow_from_shared_authors_page(self):
+        user = User.objects.create_user(username="alice_follow", password="pass")
+        target_user = User.objects.create_user(username="bob_follow", password="pass")
+        self._approve_user(user)
+        self._approve_user(target_user)
+
+        self.client.login(username="alice_follow", password="pass")
+        page = self.client.get(self.url)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Follow", page.content.decode())
+
+        follow_url = reverse("follow_author", kwargs={"author_serial": target_user.author.id})
+        response = self.client.post(follow_url, follow=True)
+        self.assertEqual(response.status_code, 200)
+        user.author.refresh_from_db()
+        target_user.author.refresh_from_db()
+        self.assertTrue(
+            Follow.objects.filter(
+                follower_fqid=user.author.fqid,
+                followee_fqid=target_user.author.fqid,
+            ).exists()
+        )
 
     def test_approved_staff_can_access(self):
         user = User.objects.create_user(username="staffalice", password="pass", is_staff=True)

@@ -411,6 +411,76 @@ def is_local_url(url, request):
     return url.startswith(base_url)
 
 
+def _extract_author_id_from_fqid(author_fqid):
+    """Extract author id segment from an author FQID-like URL."""
+    if not author_fqid:
+        return None
+    try:
+        path_parts = urlparse(str(author_fqid)).path.rstrip("/").split("/")
+        idx = path_parts.index("authors")
+        if idx + 1 < len(path_parts):
+            return path_parts[idx + 1]
+    except (ValueError, IndexError, AttributeError):
+        return None
+    return None
+
+
+def _fanout_like_to_recipients(like_obj, recipient_author_fqids, request):
+    """
+    Best-effort delivery of a like object to local/remote recipient inboxes.
+    Never raises; logs and continues on failures.
+    """
+    if not recipient_author_fqids:
+        return
+
+    for recipient_fqid in recipient_author_fqids:
+        if not recipient_fqid:
+            continue
+        try:
+            local_recipient = Author.objects.filter(fqid=recipient_fqid).first()
+            if local_recipient:
+                handle_inbox_like(local_recipient, like_obj, request)
+                continue
+
+            parsed = urlparse(str(recipient_fqid))
+            if not parsed.scheme or not parsed.netloc:
+                logger.warning("Skipping like fanout for malformed recipient FQID: %s", recipient_fqid)
+                continue
+
+            remote_author_id = _extract_author_id_from_fqid(recipient_fqid)
+            if not remote_author_id:
+                logger.warning("Skipping like fanout; cannot parse author id from %s", recipient_fqid)
+                continue
+
+            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+            if not node:
+                logger.warning("Skipping like fanout; no node configured for %s", recipient_fqid)
+                continue
+
+            inbox_url = f"{parsed.scheme}://{parsed.netloc}/api/authors/{remote_author_id}/inbox"
+            post_to_remote_inbox(node, inbox_url, like_obj)
+        except Exception:
+            logger.exception("Unexpected like fanout error for recipient %s", recipient_fqid)
+
+
+def _collect_like_recipient_fqids(target_author_fqids):
+    """
+    Build recipient set for a like:
+    - target object owner(s)
+    - any followers of those owners known to this node
+    """
+    recipients = set(fqid for fqid in (target_author_fqids or set()) if fqid)
+    if not recipients:
+        return recipients
+    follower_fqids = set(
+        Follow.objects.filter(followee_fqid__in=list(recipients))
+        .exclude(follower_fqid__isnull=True)
+        .values_list("follower_fqid", flat=True)
+    )
+    recipients.update(follower_fqids)
+    return recipients
+
+
 def forward_to_inbox(comment_obj, target_author_fqid, request):
     """Forward comment to remote author's inbox using Node credentials."""
     try:
@@ -1043,6 +1113,8 @@ def create_like(request, author_serial):
             "object": object_fqid
         }
         comment = Comment.objects.filter(id=object_fqid).first()
+        entry = None
+        target_author_fqids = set()
         if comment:
             target_author = Author.objects.filter(id=comment.author_id).first() if comment.author_id else None
             if not target_author and comment.author_fqid:
@@ -1050,31 +1122,14 @@ def create_like(request, author_serial):
                 if aid:
                     target_author = Author.objects.filter(id=aid).first()
             if target_author:
-                if is_local_url(get_author_fqid(target_author, request), request):
-                    handle_inbox_like(target_author, like_obj, request)
-                else:
-                    node_base = f"{urlparse(target_author.fqid or '').scheme}://{urlparse(target_author.fqid or '').netloc}" if target_author.fqid else base_url
-                    inbox_url = f"{node_base}/api/authors/{target_author.id}/inbox"
-                    try:
-                        resp = requests.post(inbox_url, json=like_obj, headers={"Content-Type": "application/json"}, timeout=5)
-                        if resp.status_code not in [200, 201]:
-                            return JsonResponse({"error": "Failed to deliver like"}, status=502)
-                    except Exception:
-                        return JsonResponse({"error": "Failed to deliver like"}, status=502)
+                target_author_fqids.add(get_author_fqid(target_author, request))
             elif comment.author_fqid:
-                parsed = urlparse(comment.author_fqid)
-                parts = parsed.path.rstrip("/").split("/")
-                try:
-                    idx = parts.index("authors")
-                    remote_author_id = parts[idx + 1]
-                    inbox_url = f"{parsed.scheme}://{parsed.netloc}/api/authors/{remote_author_id}/inbox"
-                    resp = requests.post(inbox_url, json=like_obj, headers={"Content-Type": "application/json"}, timeout=5)
-                    if resp.status_code not in [200, 201]:
-                        return JsonResponse({"error": "Failed to deliver like"}, status=502)
-                except (ValueError, IndexError):
-                    return JsonResponse({"error": "Comment author not found"}, status=404)
+                target_author_fqids.add(comment.author_fqid)
             else:
                 return JsonResponse({"error": "Comment author not found"}, status=404)
+
+            if comment.entry_local and comment.entry_local.author:
+                target_author_fqids.add(get_author_fqid(comment.entry_local.author, request))
         else:
             entry = _resolve_entry_from_fqid(object_fqid, request)
             if entry:
@@ -1086,22 +1141,25 @@ def create_like(request, author_serial):
                     requester_fqid = author.fqid or get_author_fqid(author, request)
                     if entry.author.id != author.id and not are_friends(entry_author_fqid, requester_fqid):
                         return JsonResponse({"error": "Forbidden"}, status=403)
-
-                target_author = entry.author
-                if is_local_url(get_author_fqid(target_author, request), request):
-                    handle_inbox_like(target_author, like_obj, request)
-                else:
-                    node_base = f"{urlparse(target_author.fqid or '').scheme}://{urlparse(target_author.fqid or '').netloc}" if target_author.fqid else base_url
-                    inbox_url = f"{node_base}/api/authors/{target_author.id}/inbox"
-                    try:
-                        resp = requests.post(inbox_url, json=like_obj, headers={"Content-Type": "application/json"}, timeout=5)
-                        if resp.status_code not in [200, 201]:
-                            return JsonResponse({"error": "Failed to deliver like"}, status=502)
-                    except Exception:
-                        return JsonResponse({"error": "Failed to deliver like"}, status=502)
+                target_author_fqids.add(get_author_fqid(entry.author, request))
             else:
                 return JsonResponse({"error": "Object not found"}, status=404)
-        return JsonResponse(like_obj, status=201)
+
+        # Persist locally first for fail-safe behavior even if federation delivery fails.
+        created_like = Like.objects.create(
+            id=like_id,
+            author_id=author.id,
+            author_fqid=author_fqid,
+            author_object=author_obj,
+            object=object_fqid,
+            object_entry_ref=entry,
+            object_comment_ref=comment,
+            published=timezone.now(),
+        )
+
+        recipients = _collect_like_recipient_fqids(target_author_fqids)
+        _fanout_like_to_recipients(like_obj, recipients, request)
+        return JsonResponse(serialize_like(created_like, request), status=201)
     except json.JSONDecodeError:
         return JsonResponse({"error": "Invalid JSON"}, status=400)
     except Exception as e:
