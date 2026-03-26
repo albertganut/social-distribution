@@ -14,7 +14,7 @@ from django.core.paginator import Paginator
 from .models import Entry, Author, EntryImage, Follow, FollowRequest, Like, Comment, Node
 from .forms import EntryForm, AuthorProfileForm, NodeForm
 from app.federation import try_push_entry_to_remote_followers, post_to_remote_inbox, get_node_for_host
-from app.api_views import serialize_author, serialize_follow_request
+from app.api_views import serialize_author, serialize_follow_request, _extract_author_id_from_fqid
 
 logger = logging.getLogger(__name__)
 
@@ -840,20 +840,25 @@ def follow_author_view(request, author_serial):
 
     # otherwise, send a new follow request, and if they are a remote author send the request to their node and just show them as following
 
-    if target_author.host.rstrip("/") == current_author.host.rstrip("/"):
+    target_host = (target_author.host or "").rstrip("/")
+    current_host = (current_author.host or "").rstrip("/")
+
+    if target_host and current_host and target_host == current_host:
         FollowRequest.objects.create(requester=current_author, target=target_author)
     else:
-        node = get_node_for_host(target_author.host)
+        node = get_node_for_host(target_author.host or target_author.fqid or "")
 
         if not node or not target_author.fqid:
             logger.warning(f"Failed to find remote node or remote author fqid not set - follow_author_view: node = {str(node)}")
 
             return redirect("author_profile", author_serial=author_serial)
 
-        if node.host[-1] != "/":
-            node.host += "/"
-        remote_author_serial = target_author.fqid.rstrip("/").split("/")[-1] # assumption that this is what fqid's look like for other groups - may need to revisit
-        url = f"{node.host}authors/{remote_author_serial}/inbox"
+        remote_author_serial = _extract_author_id_from_fqid(target_author.fqid)
+        if not remote_author_serial:
+            logger.warning("Failed to parse remote author id from fqid in follow_author_view: %s", target_author.fqid)
+            return redirect("author_profile", author_serial=author_serial)
+        node_host = (node.host or "").rstrip("/") + "/"
+        url = f"{node_host}authors/{remote_author_serial}/inbox"
 
         payload = serialize_follow_request(serialize_author(current_author, request), serialize_remote_author(request, target_author))
 
