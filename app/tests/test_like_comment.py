@@ -3,6 +3,7 @@ API tests for comments, likes, and entry counts endpoints.
 """
 import json
 import uuid
+from unittest.mock import Mock, patch
 from django.test import TestCase
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
@@ -192,6 +193,78 @@ class LikesAPITestCase(TestCase):
         response = self.client.post(url, {"object": remote_object_fqid}, format="json")
         self.assertEqual(response.status_code, 404)
         self.assertEqual(Like.objects.filter(object=remote_object_fqid).count(), 0)
+
+    @patch("app.api_views.post_to_remote_inbox", return_value=False)
+    @patch("app.api_views.get_node_for_host")
+    def test_create_like_persists_when_remote_fanout_fails(self, mocked_get_node, mocked_post):
+        self.client.force_authenticate(user=self.user)
+        mocked_get_node.return_value = Mock()
+
+        # A remote follower should receive fanout best-effort.
+        Follow.objects.create(
+            follower_fqid="http://remote-node.example/api/authors/remote-follower",
+            followee_fqid=self.author.fqid,
+        )
+
+        url = f"/api/authors/{self.author.id}/like"
+        response = self.client.post(url, {"object": self.entry_fqid}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Like.objects.filter(object=self.entry_fqid, author_id=self.author.id).count(), 1)
+        self.assertTrue(mocked_post.called)
+
+    @patch("app.api_views.post_to_remote_inbox", return_value=True)
+    @patch("app.api_views.get_node_for_host")
+    def test_create_like_fans_out_to_all_remote_followers(self, mocked_get_node, mocked_post):
+        self.client.force_authenticate(user=self.user)
+        mocked_get_node.return_value = Mock()
+
+        Follow.objects.create(
+            follower_fqid="http://node-a.example/api/authors/a-user",
+            followee_fqid=self.author.fqid,
+        )
+        Follow.objects.create(
+            follower_fqid="http://node-b.example/api/authors/b-user",
+            followee_fqid=self.author.fqid,
+        )
+
+        url = f"/api/authors/{self.author.id}/like"
+        response = self.client.post(url, {"object": self.entry_fqid}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(mocked_post.call_count, 2)
+
+    @patch("app.api_views.post_to_remote_inbox", return_value=True)
+    @patch("app.api_views.get_node_for_host")
+    def test_create_like_handles_malformed_follower_fqid(self, mocked_get_node, mocked_post):
+        self.client.force_authenticate(user=self.user)
+        mocked_get_node.return_value = Mock()
+
+        Follow.objects.create(
+            follower_fqid="not-a-valid-fqid",
+            followee_fqid=self.author.fqid,
+        )
+
+        url = f"/api/authors/{self.author.id}/like"
+        response = self.client.post(url, {"object": self.entry_fqid}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Like.objects.filter(object=self.entry_fqid, author_id=self.author.id).count(), 1)
+        mocked_post.assert_not_called()
+
+    @patch("app.api_views.post_to_remote_inbox", return_value=True)
+    @patch("app.api_views.get_node_for_host", return_value=None)
+    def test_create_like_succeeds_when_no_remote_node_configured(self, mocked_get_node, mocked_post):
+        self.client.force_authenticate(user=self.user)
+
+        Follow.objects.create(
+            follower_fqid="http://unconfigured.example/api/authors/remote-user",
+            followee_fqid=self.author.fqid,
+        )
+
+        url = f"/api/authors/{self.author.id}/like"
+        response = self.client.post(url, {"object": self.entry_fqid}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Like.objects.filter(object=self.entry_fqid, author_id=self.author.id).count(), 1)
+        self.assertTrue(mocked_get_node.called)
+        mocked_post.assert_not_called()
 
 
 class LikesVisibilityAPITestCase(TestCase):
