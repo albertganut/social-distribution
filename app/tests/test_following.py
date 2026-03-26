@@ -91,6 +91,31 @@ class FollowingAPITest(TestCase):
         self.assertEqual(called_payload["actor"]["id"], self.author1.fqid)
         self.assertEqual(called_payload["object"]["id"], foreign_fqid)
 
+    def test_remote_follow_rejects_malformed_remote_fqid(self):
+        self.client.login(username="user1", password="password1")
+        malformed_fqid = "remote.example/authors/abc123"
+        url = f"/api/authors/{self.author1.id}/following/{quote(malformed_fqid, safe='')}"
+        response = self.client.put(url)
+        self.assertEqual(response.status_code, 400)
+
+    def test_remote_follow_rejects_fqid_without_authors_segment(self):
+        self.client.login(username="user1", password="password1")
+        invalid_fqid = "http://remote.example/api/users/abc123"
+        url = f"/api/authors/{self.author1.id}/following/{quote(invalid_fqid, safe='')}"
+        response = self.client.put(url)
+        self.assertEqual(response.status_code, 400)
+
+    def test_inbox_requires_auth_when_no_basic_header(self):
+        inbox_url = f"/api/authors/{self.author1.id}/inbox"
+        response = self.client.post(inbox_url, {"type": "follow"}, format="json")
+        self.assertEqual(response.status_code, 401)
+
+    def test_inbox_allows_owner_session_auth(self):
+        self.client.login(username="user1", password="password1")
+        inbox_url = f"/api/authors/{self.author1.id}/inbox"
+        response = self.client.post(inbox_url, {"type": "unknown-type"}, format="json")
+        self.assertEqual(response.status_code, 400)
+
     def test_handle_inbox_follow_accepts_actor_string(self):
         remote_author = Author.objects.create(
             username="remote-target",

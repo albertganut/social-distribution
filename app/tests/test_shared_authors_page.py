@@ -65,6 +65,23 @@ class SharedAuthorsPageAccessTestCase(TestCase):
             ).exists()
         )
 
+    def test_follow_remote_author_with_missing_host_does_not_500(self):
+        user = User.objects.create_user(username="alice_missing_host", password="pass")
+        self._approve_user(user)
+        self.client.login(username="alice_missing_host", password="pass")
+
+        remote_author = Author.objects.create(
+            username="remote_no_host",
+            display_name="Remote No Host",
+            fqid="http://remote-node.example/api/authors/remote-no-host",
+            host=None,
+            is_local=False,
+        )
+
+        follow_url = reverse("follow_author", kwargs={"author_serial": remote_author.id})
+        response = self.client.post(follow_url, follow=False)
+        self.assertEqual(response.status_code, 302)
+
     def test_approved_staff_can_access(self):
         user = User.objects.create_user(username="staffalice", password="pass", is_staff=True)
         # Staff should be auto-approved by middleware, but set explicitly to avoid coupling.

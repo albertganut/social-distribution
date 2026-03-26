@@ -407,6 +407,8 @@ def can_access_friends_only_comments(requester, entry, comments_qs, request):
 
 def is_local_url(url, request):
     """Check if URL is local to this node"""
+    if not isinstance(url, str):
+        return False
     base_url = get_base_url(request)
     return url.startswith(base_url)
 
@@ -485,16 +487,20 @@ def forward_to_inbox(comment_obj, target_author_fqid, request):
     """Forward comment to remote author's inbox using Node credentials."""
     try:
         parsed = urlparse(target_author_fqid)
+        if not parsed.scheme or not parsed.netloc:
+            return False
         base = f"{parsed.scheme}://{parsed.netloc}"
         node_base = f"{base}/api/"
         node = get_node_for_host(node_base)
         if not node:
             return False
-        author_id = parsed.path.rstrip("/").split("/")[-1]
+        author_id = _extract_author_id_from_fqid(target_author_fqid)
+        if not author_id:
+            return False
         inbox_url = f"{base}/api/authors/{author_id}/inbox"
         return post_to_remote_inbox(node, inbox_url, comment_obj)
     except Exception as e:
-        print(f"Error forwarding comment to inbox: {e}")
+        logger.warning("Error forwarding comment to inbox: %s", e)
         return False
 
 
@@ -1245,12 +1251,15 @@ def inbox(request, author_serial):
     # Check for remote node authentication (for node-to-node communication)
     is_remote_node = get_authenticated_node(request)
     
-    # If request is from a remote node (has Basic Auth), verify it
-    # Local requests can also use session auth, so we allow both
+    # If request is from a remote node (has Basic Auth), verify it.
+    # Otherwise require local authenticated author ownership for this inbox.
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Basic "):
-        # Remote node request - must authenticate
         if not is_remote_node:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+    else:
+        local_author = get_authenticated_author(request)
+        if not local_author or str(local_author.id) != str(author_serial):
             return JsonResponse({"error": "Unauthorized"}, status=401)
     
     try:
@@ -2442,16 +2451,16 @@ def author_following_user(request, author_serial, foreign_author_fqid):
                 }
             }
             parsed = urlparse(foreign_author_fqid)
-            node_base = f"{parsed.scheme}://{parsed.netloc}"
+            if not parsed.scheme or not parsed.netloc:
+                return JsonResponse({"following": False, "message": "Invalid remote author FQID"}, status=400)
+            node_base = f"{parsed.scheme}://{parsed.netloc}/api/"
 
             node = get_node_for_host(node_base)
-            path_parts = parsed.path.rstrip("/").split("/")
-            try:
-                remote_author_id = path_parts[path_parts.index("authors") + 1]
-            except (ValueError, IndexError):
+            remote_author_id = _extract_author_id_from_fqid(foreign_author_fqid)
+            if not remote_author_id:
                 return JsonResponse({"following": False, "message": "Invalid remote author FQID"}, status=400)
 
-            url = f"{node_base}/api/authors/{remote_author_id}/inbox"
+            url = f"{parsed.scheme}://{parsed.netloc}/api/authors/{remote_author_id}/inbox"
             resp = post_to_remote_inbox(node, url, payload)
 
             if resp:
@@ -2480,7 +2489,7 @@ def author_following_user(request, author_serial, foreign_author_fqid):
 
                 # Backfill: fetch their existing posts into our local DB
                 try:
-                    entries_url = f"{node_base}/api/authors/{remote_author_id}/entries"
+                    entries_url = f"{parsed.scheme}://{parsed.netloc}/api/authors/{remote_author_id}/entries"
                     backfill_resp = requests.get(
                         entries_url,
                         auth=(node.username, node.get_password_for_outbound()),
@@ -2776,9 +2785,6 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
     author = get_object_or_404(Author, id=author_serial)
     author_fqid = get_author_fqid(author, request)
 
-    if (is_remote_node and request.method != "GET"):
-        return JsonResponse({"error": "Method not allowed"}, status = 405)
-
     foreign_author_fqid = unquote(foreign_author_fqid)
 
     follow = Follow.objects.filter(
@@ -2805,8 +2811,7 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
         return JsonResponse({"follower":False, "error": "Not a follower"}, status=404)
 
     elif request.method == "PUT":
-
-        if request.user != author.user:
+        if not is_remote_node and request.user != author.user:
             return JsonResponse({"error": "Forbidden"}, status = 403)
 
         if not follow_request:
@@ -2822,8 +2827,7 @@ def author_followers_user(request, author_serial, foreign_author_fqid):
         return JsonResponse({"follower": True, "message": "Accepted follower request"}, status=200)
 
     elif request.method == "DELETE":
-
-        if request.user != author.user:
+        if not is_remote_node and request.user != author.user:
             return JsonResponse({"error": "Forbidden"}, status = 403)
 
         deleted_follow, deleted_follow_request = False, False

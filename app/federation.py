@@ -27,6 +27,21 @@ def _normalize_host(url_or_fqid: str) -> str:
     return base
 
 
+def _extract_author_id_from_fqid(author_fqid: str):
+    """Extract author identifier from /authors/{id} style path."""
+    if not author_fqid:
+        return None
+    try:
+        parsed = urlparse(str(author_fqid))
+        path_parts = parsed.path.rstrip("/").split("/")
+        idx = path_parts.index("authors")
+        if idx + 1 < len(path_parts):
+            return path_parts[idx + 1]
+    except (ValueError, IndexError, AttributeError):
+        return None
+    return None
+
+
 def get_node_for_host(host_base: str):
     """
     Find Node record for a remote host. Tries exact match and variants.
@@ -130,7 +145,10 @@ def push_entry_to_remote_followers(entry, request):
         host = _normalize_host(remote_base)
         if host not in host_to_follower_ids:
             host_to_follower_ids[host] = []
-        author_id = fqid.rstrip("/").split("/")[-1]
+        author_id = _extract_author_id_from_fqid(fqid)
+        if not author_id:
+            logger.warning("Skipping federation push to malformed follower fqid: %s", fqid)
+            continue
         host_to_follower_ids[host].append((author_id, fqid))
 
     entry_payload = serialize_entry(entry, request, for_remote=True)
