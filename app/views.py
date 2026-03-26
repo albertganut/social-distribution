@@ -618,12 +618,9 @@ def node_edit_view(request, node_id):
 @login_required
 def admin_authors_view(request):
     """
-    Admin-only directory of all author objects stored on this node.
+    Authenticated directory of all author objects stored on this node.
     Includes local + remote authors, with server-side search, host filter, and pagination.
     """
-    if not (request.user.is_staff or request.user.is_superuser):
-        return redirect("stream")
-
     query = (request.GET.get("q") or "").strip()
     selected_host = (request.GET.get("host") or "").strip()
     page_number = request.GET.get("page", "1")
