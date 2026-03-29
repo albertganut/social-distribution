@@ -1,7 +1,5 @@
-# Add NodeBasicAuthentication for DRF
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        # "app.node_auth_backend.NodeBasicAuthentication",
         "rest_framework.authentication.SessionAuthentication",
         "rest_framework.authentication.BasicAuthentication",
     ]
@@ -36,7 +34,7 @@ SECRET_KEY = 'django-insecure-!6t_hpc2ufx2u1yrn=87^x&83(ea#c%qnr9@&!2!4a*u#a$h)4
 DEBUG = True
 
 ALLOWED_HOSTS = ["*"]
-
+APPEND_SLASH = True
 
 # Application definition
 

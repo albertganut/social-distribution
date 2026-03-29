@@ -11,4 +11,5 @@ def create_author_for_user(sender, instance, created, **kwargs):
             user=instance,
             username=instance.username,
             is_approved=is_approved,
+            is_local=True
         )
