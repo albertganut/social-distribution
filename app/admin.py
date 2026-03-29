@@ -39,4 +39,5 @@ class FollowRequestAdmin(admin.ModelAdmin):
     list_display = ('requester', 'target', 'created_at')
 
 
-admin.site.register(FollowRequest, FollowRequestAdmin, Node)
+admin.site.register(FollowRequest, FollowRequestAdmin)
+admin.site.register(Node)
