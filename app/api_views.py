@@ -2,8 +2,7 @@
 API views for CMPUT 404 SocialDistribution specification.
 Implements comment endpoints, inbox, and stream/entries with visibility rules.
 """
-import json, base64, uuid, requests, logging
-from rest_framework.permissions import AllowAny
+import json, base64, uuid, logging
 from datetime import datetime
 from urllib.parse import urlparse
 from django.http import JsonResponse
@@ -11,12 +10,11 @@ from django.views.decorators.csrf import csrf_exempt
 from django.contrib.auth import authenticate
 from django.utils import timezone
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
-from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from .models import Author, Entry, Comment, Like, Follow, Node, FollowRequest, FollowRequest2
+from .models import Author, Entry, Comment, Like, Follow, FollowRequest
 from urllib.parse import unquote
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
 from app.federation import (
@@ -26,15 +24,9 @@ from app.federation import (
     try_push_entry_to_remote_followers,
 )
 from app.authentication import get_authenticated_author, get_authenticated_node
-from app.serializer import serialize_author, serialize_follow_request
+from app.serializer import serialize_author, serialize_follow_request, get_base_url
 
 logger = logging.getLogger(__name__)
-
-
-def get_base_url(request):
-    """Get the base URL for constructing FQIDs"""
-    return f"{request.scheme}://{request.get_host()}"
-
 
 def get_author_fqid(author, request):
     """Get FQID for an author"""
@@ -3174,7 +3166,6 @@ def entry_detail(request, author_serial, entry_serial):
     """
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
-
 
     is_local_user = get_authenticated_author(request)
     is_local_author = request.user == author.user

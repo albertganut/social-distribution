@@ -1,6 +1,6 @@
 from django.contrib import admin
 from .forms import FollowRequestAdminForm
-from .models import Author, Entry, EntryImage, Comment, Follow, FollowRequest
+from .models import Author, Entry, EntryImage, Comment, Follow, FollowRequest, Node, Like
 
 
 class EntryImageInline(admin.TabularInline):
@@ -39,3 +39,5 @@ class FollowRequestAdmin(admin.ModelAdmin):
 
 
 admin.site.register(FollowRequest, FollowRequestAdmin)
+admin.site.register(Node)
+admin.site.register(Like)

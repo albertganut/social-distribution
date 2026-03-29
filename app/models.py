@@ -237,21 +237,6 @@ class FollowRequest(models.Model):
 
     def __str__(self):
         return f"{self.requester.username} wants to follow {self.target.username}"
-    
-
-class FollowRequest2(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    requester_id = models.UUIDField(null = True, blank = True)
-    requester_fqid = models.URLField(max_length = 500) # cannot be blank or null because we need at least one identifier for the requester
-    requestee_id = models.UUIDField(null = True, blank = True)
-    requestee_fqid = models.URLField(max_length = 500) # also cannot be blank or null because we need at least one identifier for the requestee
-    created_at = models.DateTimeField(default = timezone.now)
-
-    class Meta:
-        unique_together = ('requester_fqid', 'requestee_fqid')
-    
-    def __str__(self):
-        return f"{self.requester_id or self.requester_fqid} wants to follow {self.requestee_id or self.requestee_fqid}"
 
 class Node(models.Model):
     """
