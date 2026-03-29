@@ -1,5 +1,4 @@
 import uuid
-import base64
 from django.db import models
 from django.utils import timezone
 from django.contrib.auth.hashers import make_password, check_password
@@ -28,7 +27,8 @@ class Author(models.Model):
             self.fqid = f"{base_host}authors/{self.id}" 
         super().save(*args, **kwargs)
 
-    def __str__(self): return self.username
+    def __str__(self):
+        return self.username
 
 class Entry(models.Model):
     #constants for content types
@@ -71,14 +71,13 @@ class Entry(models.Model):
     # story #29 & #62: metadata and soft delete
     published = models.DateTimeField(default=timezone.now)
     visibility = models.CharField(max_length=20, choices=VISIBILITY_CHOICES, default='PUBLIC')
-    is_deleted = models.BooleanField(default=False)  # Deprecated: use visibility='DELETED' instead
 
     def save(self, *args, **kwargs):
         # Auto-generate fqid if not set and author has host (needed for federation)
         if not self.fqid and self.author and self.author.host:
             base = self.author.host.rstrip("/") + "/"
             self.fqid = f"{base}authors/{self.author.id}/entries/{self.uuid}"
-        
+
         super().save(*args, **kwargs)
 
     def __str__(self):
