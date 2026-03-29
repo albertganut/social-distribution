@@ -308,8 +308,8 @@ def serialize_entry(entry, request, for_remote=False):
     return data
 
 
-def _build_likes_response(object_fqid, request, page=1, size=50):
-    """Build likes object for an entry or comment."""
+def _build_likes_response(object_fqid, request, page=1, size=50, collection_web=None):
+    """Build likes object for an entry or comment. Optional collection_web for alternate-API compat (HTML permalink)."""
     base_url = get_base_url(request)
     likes = Like.objects.filter(object=object_fqid).order_by('-published')
     paginator = Paginator(likes, size)
@@ -323,14 +323,17 @@ def _build_likes_response(object_fqid, request, page=1, size=50):
     # If it's a comment: {host}/api/authors/{author}/entries/{entry}/comments/{comment}/likes
     likes_id = f"{object_fqid}/likes" if object_fqid else f"{base_url}/likes"
     
-    return {
+    out = {
         "type": "likes",
         "id": likes_id,
         "page_number": page_obj.number,
         "size": size,
         "count": paginator.count,
-        "src": [serialize_like(l, request) for l in page_obj]
+        "src": [serialize_like(l, request) for l in page_obj],
     }
+    if collection_web:
+        out["web"] = collection_web
+    return out
 
 
 def serialize_like(like, request):
@@ -463,6 +466,85 @@ def _fanout_like_to_recipients(like_obj, recipient_author_fqids, request):
             post_to_remote_inbox(node, inbox_url, like_obj)
         except Exception:
             logger.exception("Unexpected like fanout error for recipient %s", recipient_fqid)
+
+
+def _author_fqid_from_entry_object_fqid(object_fqid):
+    """Derive entry-author FQID from an entry object URL when no local Entry row exists."""
+    if not object_fqid or not isinstance(object_fqid, str) or "/entries/" not in object_fqid:
+        return None
+    try:
+        parsed = urlparse(object_fqid)
+        parts = parsed.path.strip("/").split("/")
+        idx = parts.index("authors")
+        if idx + 1 >= len(parts):
+            return None
+        aid = parts[idx + 1]
+        return f"{parsed.scheme}://{parsed.netloc}/api/authors/{aid}"
+    except (ValueError, AttributeError):
+        return None
+
+
+def _target_author_fqids_for_existing_like(existing, request):
+    """Authors whose inboxes should receive an unlike (same set as like fanout targets)."""
+    object_fqid = existing.object or ""
+    comment = existing.object_comment_ref
+    entry = existing.object_entry_ref
+    target_author_fqids = set()
+    if comment is None:
+        comment = Comment.objects.filter(id=object_fqid).first()
+    if comment:
+        target_author = Author.objects.filter(id=comment.author_id).first() if comment.author_id else None
+        if not target_author and comment.author_fqid:
+            aid = _extract_uuid_from_fqid(comment.author_fqid, {"authors"})
+            if aid:
+                target_author = Author.objects.filter(id=aid).first()
+        if target_author:
+            target_author_fqids.add(get_author_fqid(target_author, request))
+        elif comment.author_fqid:
+            target_author_fqids.add(comment.author_fqid)
+        if comment.entry_local and comment.entry_local.author:
+            target_author_fqids.add(get_author_fqid(comment.entry_local.author, request))
+    elif entry:
+        target_author_fqids.add(get_author_fqid(entry.author, request))
+    else:
+        entry = _resolve_entry_from_fqid(object_fqid, request)
+        if entry:
+            target_author_fqids.add(get_author_fqid(entry.author, request))
+        else:
+            derived = _author_fqid_from_entry_object_fqid(object_fqid)
+            if derived:
+                target_author_fqids.add(derived)
+    return target_author_fqids
+
+
+def _fanout_unlike_to_recipients(unlike_obj, recipient_author_fqids, request):
+    """Best-effort delivery of unlike to local/remote recipient inboxes (mirrors like fanout)."""
+    if not recipient_author_fqids:
+        return
+    for recipient_fqid in recipient_author_fqids:
+        if not recipient_fqid:
+            continue
+        try:
+            local_recipient = Author.objects.filter(fqid=recipient_fqid).first()
+            if local_recipient:
+                handle_inbox_unlike(local_recipient, unlike_obj, request)
+                continue
+            parsed = urlparse(str(recipient_fqid))
+            if not parsed.scheme or not parsed.netloc:
+                logger.warning("Skipping unlike fanout for malformed recipient FQID: %s", recipient_fqid)
+                continue
+            remote_author_id = _extract_author_id_from_fqid(recipient_fqid)
+            if not remote_author_id:
+                logger.warning("Skipping unlike fanout; cannot parse author id from %s", recipient_fqid)
+                continue
+            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+            if not node:
+                logger.warning("Skipping unlike fanout; no node configured for %s", recipient_fqid)
+                continue
+            inbox_url = f"{parsed.scheme}://{parsed.netloc}/api/authors/{remote_author_id}/inbox"
+            post_to_remote_inbox(node, inbox_url, unlike_obj)
+        except Exception:
+            logger.exception("Unexpected unlike fanout error for recipient %s", recipient_fqid)
 
 
 def _collect_like_recipient_fqids(target_author_fqids):
@@ -1065,6 +1147,7 @@ def handle_inbox_follow(author, follow_obj, request):
     method='delete',
     operation_description=(
         "Remove your like from an entry or comment. Send the same `object` FQID you used when liking.\n\n"
+        "Also notifies remote nodes (same recipients as like fanout) with inbox `type: unlike`.\n\n"
         "**Authentication:** Required. Must be the same author who created the like."
     ),
     request_body=openapi.Schema(
@@ -1102,7 +1185,7 @@ def create_like(request, author_serial):
         ).first()
         if request.method == "DELETE":
             if existing:
-                existing.delete()
+                _delete_like_and_fanout_unlike(existing, request)
                 return JsonResponse({"message": "Like removed"}, status=200)
             return JsonResponse({"message": "Like not found"}, status=200)
         if existing:
@@ -1206,19 +1289,48 @@ def handle_inbox_like(author, like_obj, request):
     )
 
 
+def handle_inbox_unlike(_author, unlike_obj, _request):
+    """Remove a like previously received via inbox (cross-node unlike)."""
+    like_id = unlike_obj.get("id")
+    if not like_id:
+        return
+    Like.objects.filter(id=like_id).delete()
+
+
+def _delete_like_and_fanout_unlike(existing, request):
+    """Remove a like and fan out unlike to the same recipients as like creation."""
+    target_author_fqids = _target_author_fqids_for_existing_like(existing, request)
+    recipients = _collect_like_recipient_fqids(target_author_fqids)
+    if isinstance(existing.author_object, dict) and existing.author_object:
+        author_obj_unlike = existing.author_object
+    elif existing.author_id:
+        la = Author.objects.filter(id=existing.author_id).first()
+        author_obj_unlike = serialize_author(la, request) if la else {"type": "author", "id": existing.author_fqid or ""}
+    else:
+        author_obj_unlike = {"type": "author", "id": existing.author_fqid or ""}
+    unlike_obj = {
+        "type": "unlike",
+        "id": existing.id,
+        "object": existing.object,
+        "author": author_obj_unlike,
+    }
+    existing.delete()
+    _fanout_unlike_to_recipients(unlike_obj, recipients, request)
+
+
 @swagger_auto_schema(
     method='post',
     operation_description=(
         "Receive ActivityStreams items in an author's inbox. Used for node-to-node federation.\n\n"
         "**Authentication:** Remote nodes must use HTTP Basic Auth (node credentials). Local requests may use session.\n\n"
-        "**Accepted types:** `comment` (comment on entry), `entry` (post shared to followers), `follow` (follow request), `like` (like on entry or comment).\n\n"
+        "**Accepted types:** `comment` (comment on entry), `entry` (post shared to followers), `follow` (follow request), `like` (like on entry or comment), `unlike` (remove a like by `id`).\n\n"
         "**Payload format:** Varies by type. See examples. Each type has a different required structure."
     ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         required=['type'],
         properties={
-            'type': openapi.Schema(type=openapi.TYPE_STRING, description='Activity type: comment, entry, follow, or like'),
+            'type': openapi.Schema(type=openapi.TYPE_STRING, description='Activity type: comment, entry, follow, like, or unlike'),
         },
         example={
             "type": "comment",
@@ -1280,6 +1392,9 @@ def inbox(request, author_serial):
         elif item_type == "like":
             handle_inbox_like(author, data, request)
             return JsonResponse({"message": "Like received"}, status=200)
+        elif item_type == "unlike":
+            handle_inbox_unlike(author, data, request)
+            return JsonResponse({"message": "Unlike received"}, status=200)
         elif item_type == "entry":
             handle_inbox_entry(author, data)
             return JsonResponse({"message": "Entry received"}, status=200)
@@ -1574,7 +1689,13 @@ def get_entry_likes(request, author_serial, entry_serial):
         entry_fqid = entry.fqid or get_entry_fqid(entry, request)
         page = int(request.GET.get('page', 1))
         size = int(request.GET.get('size', 50))
-        return JsonResponse(_build_likes_response(entry_fqid, request, page=page, size=size))
+        base_url = get_base_url(request)
+        collection_web = f"{base_url}/entry/{entry.uuid}/"
+        return JsonResponse(
+            _build_likes_response(
+                entry_fqid, request, page=page, size=size, collection_web=collection_web
+            )
+        )
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
 
@@ -1698,8 +1819,8 @@ def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded
     responses={
         200: openapi.Response(
             'Paginated liked items',
-            examples={"application/json": {
-                "type": "liked",
+                examples={"application/json": {
+                "type": "likes",
                 "id": "http://testserver/api/authors/111/liked",
                 "page_number": 1,
                 "size": 50,
@@ -1736,7 +1857,7 @@ def get_author_liked(request, author_serial):
             page_obj = paginator.page(1)
         base_url = get_base_url(request)
         return JsonResponse({
-            "type": "liked",
+            "type": "likes",
             "id": f"{base_url}/api/authors/{author_serial}/liked",
             "page_number": page_obj.number,
             "size": size,
@@ -1784,6 +1905,171 @@ def get_single_like(request, author_serial, like_serial_encoded):
         return JsonResponse(serialize_like(like, request))
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
+
+
+@api_view(['GET'])
+def get_single_like_by_uuid_suffix(request, author_serial, like_uuid):
+    """
+    GET /api/authors/{serial}/liked/{like_uuid}/ — resolves a like by trailing UUID after /liked/
+    (compat with docs that use a short id; our like ids are still full FQIDs).
+    """
+    try:
+        author = get_object_or_404(Author, id=author_serial)
+        suffix = f"/liked/{like_uuid}"
+        like = Like.objects.filter(author_id=author.id, id__endswith=suffix).first()
+        if not like:
+            return JsonResponse({"error": "Like not found"}, status=404)
+        author_fqid = author.fqid or get_author_fqid(author, request)
+        if like.author_id != author.id and like.author_fqid != author_fqid:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        return JsonResponse(serialize_like(like, request))
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@csrf_exempt
+@api_view(['POST'])
+def toggle_entry_like_compat(request, author_serial, entry_serial):
+    """
+    POST /api/authors/{entry_author_serial}/entries/{entry_uuid}/like/
+    Toggle like on an entry for the authenticated author (liker). Response: {liked, like_count}.
+    Path author is the entry owner (not the liker), unlike POST .../authors/{liker}/like.
+    """
+    liker = get_authenticated_author(request)
+    if not liker:
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+    try:
+        entry = Entry.objects.get(author_id=author_serial, uuid=entry_serial)
+    except Entry.DoesNotExist:
+        return JsonResponse({"error": "Entry not found"}, status=404)
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+    if entry.visibility == "FRIENDS":
+        entry_author_fqid = entry.author.fqid or get_author_fqid(entry.author, request)
+        requester_fqid = liker.fqid or get_author_fqid(liker, request)
+        if entry.author.id != liker.id and not are_friends(entry_author_fqid, requester_fqid):
+            return JsonResponse({"error": "Forbidden"}, status=403)
+
+    entry_fqid = entry.fqid or get_entry_fqid(entry, request)
+    liker_fqid = get_author_fqid(liker, request)
+    existing = Like.objects.filter(object=entry_fqid).filter(
+        Q(author_id=liker.id) | Q(author_fqid=liker_fqid)
+    ).first()
+    total = Like.objects.filter(object=entry_fqid).count()
+
+    if existing:
+        _delete_like_and_fanout_unlike(existing, request)
+        return JsonResponse({"liked": False, "like_count": max(0, total - 1)})
+
+    base_url = get_base_url(request)
+    like_uuid = str(uuid.uuid4())
+    like_id = f"{base_url}/api/authors/{liker.id}/liked/{like_uuid}"
+    author_obj = serialize_author(liker, request)
+    like_obj = {
+        "type": "like",
+        "author": author_obj,
+        "published": timezone.now().isoformat(),
+        "id": like_id,
+        "object": entry_fqid,
+    }
+    target_author_fqids = {get_author_fqid(entry.author, request)}
+    recipients = _collect_like_recipient_fqids(target_author_fqids)
+    Like.objects.create(
+        id=like_id,
+        author_id=liker.id,
+        author_fqid=liker_fqid,
+        author_object=author_obj,
+        object=entry_fqid,
+        object_entry_ref=entry,
+        object_comment_ref=None,
+        published=timezone.now(),
+    )
+    _fanout_like_to_recipients(like_obj, recipients, request)
+    return JsonResponse({"liked": True, "like_count": total + 1})
+
+
+@csrf_exempt
+@api_view(['POST'])
+def toggle_comment_like_compat(request, comment_id):
+    """
+    POST /api/comments/{comment_id}/like/
+    comment_id: URL-encoded comment FQID (this project has no integer comment ids).
+    Toggle like for the authenticated liker. Response: {liked, like_count}.
+    """
+    liker = get_authenticated_author(request)
+    if not liker:
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+    try:
+        cfqid = unquote(comment_id or "")
+    except (UnicodeDecodeError, TypeError, AttributeError):
+        return JsonResponse({"error": "Invalid comment ID"}, status=400)
+    if not cfqid:
+        return JsonResponse({"error": "Invalid comment ID"}, status=400)
+    comment = Comment.objects.filter(id=cfqid).first()
+    if not comment:
+        return JsonResponse({"error": "Comment not found"}, status=404)
+    if comment.entry_local:
+        entry = comment.entry_local
+        if entry.visibility == "DELETED":
+            return JsonResponse({"error": "Comment not found"}, status=404)
+        if entry.visibility == "FRIENDS":
+            if get_authenticated_node(request):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+            requester_fqid = liker.fqid or get_author_fqid(liker, request)
+            entry_author_fqid = entry.author.fqid or get_author_fqid(entry.author, request)
+            if entry.author.id != liker.id and not are_friends(entry_author_fqid, requester_fqid):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+
+    object_fqid = comment.id
+    liker_fqid = get_author_fqid(liker, request)
+    existing = Like.objects.filter(object=object_fqid).filter(
+        Q(author_id=liker.id) | Q(author_fqid=liker_fqid)
+    ).first()
+    total = Like.objects.filter(object=object_fqid).count()
+
+    if existing:
+        _delete_like_and_fanout_unlike(existing, request)
+        return JsonResponse({"liked": False, "like_count": max(0, total - 1)})
+
+    target_author_fqids = set()
+    target_author = Author.objects.filter(id=comment.author_id).first() if comment.author_id else None
+    if not target_author and comment.author_fqid:
+        aid = _extract_uuid_from_fqid(comment.author_fqid, {"authors"})
+        if aid:
+            target_author = Author.objects.filter(id=aid).first()
+    if target_author:
+        target_author_fqids.add(get_author_fqid(target_author, request))
+    elif comment.author_fqid:
+        target_author_fqids.add(comment.author_fqid)
+    else:
+        return JsonResponse({"error": "Comment author not found"}, status=404)
+    if comment.entry_local and comment.entry_local.author:
+        target_author_fqids.add(get_author_fqid(comment.entry_local.author, request))
+
+    base_url = get_base_url(request)
+    like_uuid = str(uuid.uuid4())
+    like_id = f"{base_url}/api/authors/{liker.id}/liked/{like_uuid}"
+    author_obj = serialize_author(liker, request)
+    like_obj = {
+        "type": "like",
+        "author": author_obj,
+        "published": timezone.now().isoformat(),
+        "id": like_id,
+        "object": object_fqid,
+    }
+    recipients = _collect_like_recipient_fqids(target_author_fqids)
+    Like.objects.create(
+        id=like_id,
+        author_id=liker.id,
+        author_fqid=liker_fqid,
+        author_object=author_obj,
+        object=object_fqid,
+        object_entry_ref=comment.entry_local,
+        object_comment_ref=comment,
+        published=timezone.now(),
+    )
+    _fanout_like_to_recipients(like_obj, recipients, request)
+    return JsonResponse({"liked": True, "like_count": total + 1})
 
 
 def _get_author_commented_response(request, author_serial):

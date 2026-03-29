@@ -49,6 +49,18 @@ urlpatterns = [
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/likes/', api_views.get_entry_likes, name='entry_likes'),
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/likes', api_views.get_entry_likes),
 
+    # POST toggle like on entry (compat: path author = entry owner; liker = session/basic user)
+    path(
+        'api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/like/',
+        api_views.toggle_entry_like_compat,
+        name='toggle_entry_like_compat',
+    ),
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/like', api_views.toggle_entry_like_compat),
+
+    # POST toggle like on comment — comment_id is URL-encoded comment FQID (no integer ids in this backend)
+    path('api/comments/<path:comment_id>/like/', api_views.toggle_comment_like_compat, name='toggle_comment_like_compat'),
+    path('api/comments/<path:comment_id>/like', api_views.toggle_comment_like_compat),
+
     # GET /api/authors/.../entries/.../comments/{COMMENT_FQID}/likes (must be before single comment)
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/<path:comment_fqid_encoded>/likes/', api_views.get_comment_likes, name='comment_likes'),
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/<path:comment_fqid_encoded>/likes', api_views.get_comment_likes),
@@ -63,6 +75,14 @@ urlpatterns = [
     # GET /api/authors/{AUTHOR_SERIAL}/liked, GET .../liked/{LIKE_SERIAL}
     path('api/authors/<uuid:author_serial>/liked/', api_views.get_author_liked, name='author_liked'),
     path('api/authors/<uuid:author_serial>/liked', api_views.get_author_liked),
+
+    # GET .../liked/{like_uuid}/ — trailing UUID only (before path matcher)
+    path(
+        'api/authors/<uuid:author_serial>/liked/<uuid:like_uuid>/',
+        api_views.get_single_like_by_uuid_suffix,
+        name='single_like_by_uuid',
+    ),
+    path('api/authors/<uuid:author_serial>/liked/<uuid:like_uuid>', api_views.get_single_like_by_uuid_suffix),
 
     # GET .../liked/{LIKE_SERIAL} (must be after .../liked/ to avoid conflict)
     path('api/authors/<uuid:author_serial>/liked/<path:like_serial_encoded>/', api_views.get_single_like, name='single_like'),

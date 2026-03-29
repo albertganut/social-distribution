@@ -4,6 +4,7 @@ API tests for comments, likes, and entry counts endpoints.
 import json
 import uuid
 from unittest.mock import Mock, patch
+from urllib.parse import quote
 from django.test import TestCase
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
@@ -177,6 +178,54 @@ class LikesAPITestCase(TestCase):
         data = response.json()
         self.assertEqual(data["count"], 1)
         self.assertEqual(len(data["src"]), 1)
+        self.assertEqual(data["type"], "likes")
+        self.assertIn("web", data)
+        self.assertIn(str(self.entry.uuid), data["web"])
+
+    def test_toggle_entry_like_compat(self):
+        self.client.force_authenticate(user=self.user)
+        url = f"/api/authors/{self.author.id}/entries/{self.entry.uuid}/like/"
+        r1 = self.client.post(url, {}, format="json")
+        self.assertEqual(r1.status_code, 200)
+        self.assertTrue(r1.json()["liked"])
+        self.assertEqual(r1.json()["like_count"], 1)
+        r2 = self.client.post(url, {}, format="json")
+        self.assertEqual(r2.status_code, 200)
+        self.assertFalse(r2.json()["liked"])
+        self.assertEqual(r2.json()["like_count"], 0)
+
+    def test_toggle_comment_like_compat(self):
+        self.client.force_authenticate(user=self.user)
+        cid = f"http://testserver/api/authors/{self.author.id}/commented/{uuid.uuid4()}"
+        Comment.objects.create(
+            id=cid,
+            author_id=self.author.id,
+            author_fqid=self.author.fqid,
+            entry_fqid=self.entry_fqid,
+            entry_local=self.entry,
+            comment="Hi",
+        )
+        url = f"/api/comments/{quote(cid, safe='')}/like/"
+        r1 = self.client.post(url, {}, format="json")
+        self.assertEqual(r1.status_code, 200)
+        self.assertTrue(r1.json()["liked"])
+        r2 = self.client.post(url, {}, format="json")
+        self.assertFalse(r2.json()["liked"])
+
+    def test_get_single_like_by_uuid_suffix(self):
+        like_uuid = uuid.uuid4()
+        like_id = f"http://testserver/api/authors/{self.author.id}/liked/{like_uuid}"
+        Like.objects.create(
+            id=like_id,
+            author_id=self.author.id,
+            author_fqid=self.author.fqid,
+            object=self.entry_fqid,
+        )
+        self.client.force_authenticate(user=self.user)
+        url = f"/api/authors/{self.author.id}/liked/{like_uuid}/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["id"], like_id)
 
     def test_create_like_remote_fqid_does_not_match_local_uuid_collision(self):
         self.client.force_authenticate(user=self.user)
@@ -265,6 +314,60 @@ class LikesAPITestCase(TestCase):
         self.assertEqual(Like.objects.filter(object=self.entry_fqid, author_id=self.author.id).count(), 1)
         self.assertTrue(mocked_get_node.called)
         mocked_post.assert_not_called()
+
+    @patch("app.api_views.post_to_remote_inbox", return_value=True)
+    @patch("app.api_views.get_node_for_host")
+    def test_delete_like_fans_out_unlike_to_remote_recipients(self, mocked_get_node, mocked_post):
+        self.client.force_authenticate(user=self.user)
+        mocked_get_node.return_value = Mock()
+        Follow.objects.create(
+            follower_fqid="http://node-a.example/api/authors/a-user",
+            followee_fqid=self.author.fqid,
+        )
+        like_id = f"http://testserver/api/authors/{self.author.id}/liked/{uuid.uuid4()}"
+        Like.objects.create(
+            id=like_id,
+            author_id=self.author.id,
+            author_fqid=self.author.fqid,
+            object=self.entry_fqid,
+        )
+        url = f"/api/authors/{self.author.id}/like"
+        response = self.client.delete(url, {"object": self.entry_fqid}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Like.objects.filter(object=self.entry_fqid).count(), 0)
+        self.assertTrue(mocked_post.called)
+        _node, _inbox_url, payload = mocked_post.call_args[0]
+        self.assertEqual(payload.get("type"), "unlike")
+        self.assertEqual(payload.get("id"), like_id)
+        self.assertEqual(payload.get("object"), self.entry_fqid)
+
+    def test_inbox_unlike_removes_like_via_session(self):
+        liker_user = User.objects.create_user(username="inbox_unliker", password="pass")
+        liker = liker_user.author
+        liker.fqid = f"http://testserver/api/authors/{liker.id}"
+        liker.is_approved = True
+        liker.save()
+        like_id = f"http://testserver/api/authors/{liker.id}/liked/{uuid.uuid4()}"
+        Like.objects.create(
+            id=like_id,
+            author_id=liker.id,
+            author_fqid=liker.fqid,
+            object=self.entry_fqid,
+        )
+        self.client.force_authenticate(user=self.user)
+        inbox_url = f"/api/authors/{self.author.id}/inbox"
+        response = self.client.post(
+            inbox_url,
+            {
+                "type": "unlike",
+                "id": like_id,
+                "object": self.entry_fqid,
+                "author": {"type": "author", "id": liker.fqid},
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Like.objects.filter(id=like_id).exists())
 
 
 class LikesVisibilityAPITestCase(TestCase):
