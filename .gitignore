@@ -36,8 +36,7 @@ instance/
 *.pyc
 
 # IDEs
-.vscode/*
-!.vscode/settings.json
+.vscode/
 .idea/
 *.sublime-project
 *.sublime-workspace
