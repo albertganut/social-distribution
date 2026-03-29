@@ -5,9 +5,8 @@ Implements comment endpoints, inbox, and stream/entries with visibility rules.
 import json, base64, uuid, logging
 from datetime import datetime
 from urllib.parse import urlparse
-from django.http import JsonResponse
+from django.http import JsonResponse, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
-from django.contrib.auth import authenticate
 from django.utils import timezone
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.db.models import Q
@@ -27,6 +26,12 @@ from app.authentication import get_authenticated_author, get_authenticated_node
 from app.serializer import serialize_author, serialize_follow_request, get_base_url
 
 logger = logging.getLogger(__name__)
+
+IMAGE_CONTENT_TYPES = {
+    Entry.IMAGE_PNG: "image/png",
+    Entry.IMAGE_JPEG: "image/jpeg",
+    Entry.APP_BASE64: "application/base64",
+}
 
 def get_author_fqid(author, request):
     """Get FQID for an author"""
@@ -86,10 +91,9 @@ def _resolve_entry_from_fqid(entry_fqid, request):
     if not entry_fqid:
         return None
 
-    canonical = str(entry_fqid).strip()
+    canonical = str(entry_fqid).strip().rstrip("/")
     if not canonical:
         return None
-    canonical = canonical.rstrip("/")
 
     # PRIMARY LOOKUP: Query by FQID (the proper architectural approach)
     by_fqid = Entry.objects.filter(fqid=canonical).first()
@@ -3164,116 +3168,67 @@ def entry_detail(request, author_serial, entry_serial):
     issue #20: PUT and DELETE require the requester to be authenticated as the entry's author.
     Other authors cannot modify or delete entries they don't own.
     """
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
 
-    is_local_user = get_authenticated_author(request)
-    is_local_author = request.user == author.user
-    is_remote_node = get_authenticated_node(request)
-
-    if (not is_local_user and not is_remote_node):
-        return JsonResponse({"error": "Authentication Required"}, status=401)
-    
-    if (is_remote_node and request.method != "GET"):
-        return JsonResponse({"error": "Method not allowed"}, status=405)
-
-    # deleted entries are invisible via the API
     if entry.visibility == "DELETED":
         return JsonResponse({"error": "Entry not found"}, status=404)
 
     if request.method == "GET":
-        if is_remote_node:
+        # TODO: send the likes and comments (and likes of the comments with the entry) (update the serialize entry function). will do after i fix those apis too
+        # nodes can only see public and unlisted entries
+        if requesting_node:
             if entry.visibility == "FRIENDS":
-                #never allow a remote node to access a friends only post - we push these out, they dont need to pull, cuz we cant authenticate whether users are friends
                 return JsonResponse({"error": "Forbidden"}, status=403)
-            else:
-                # unlisted or public
-                return JsonResponse(serialize_entry(entry, request))
-
-        elif is_local_author:
-            # can always see our own posts
             return JsonResponse(serialize_entry(entry, request))
         
-        elif is_local_user:
-            if entry.visibility == "FRIENDS":
-                viewer_fqid = get_author_fqid(request.user.author, request)
-                author_fqid = get_author_fqid(author, request)
-                if are_friends(viewer_fqid, author_fqid):
-                    return JsonResponse(serialize_entry(entry, request))
-                else:
-                    return JsonResponse({"error": "Forbidden"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
 
-            else:
+        if requesting_author == author:
+            return JsonResponse(serialize_entry(entry, request))
+        
+        if entry.visibility == "FRIENDS":
+            viewer_fqid = get_author_fqid(requesting_author, request)
+            author_fqid = get_author_fqid(author, request)
+            if are_friends(viewer_fqid, author_fqid):
                 return JsonResponse(serialize_entry(entry, request))
-
-        return JsonResponse({"error": "Forbidden"}, status=403)
+            return JsonResponse({"error": "Forbidden"}, status=403)
 
     if request.method == "PUT":
-        if not is_local_author:
-            return JsonResponse({"error": "Forbidden: you can only modify your own entries"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author != author:
+            return JsonResponse({"error": "Forbidden"}, status=403)
         
-        data = request.data if hasattr(request, 'data') else json.loads(request.body or '{}')
+        data = request.data
         if not isinstance(data, dict):
-            data = dict(data) if data else {}
-
-        VALID_VISIBILITY = dict(Entry.VISIBILITY_CHOICES)
-        VALID_CONTENT_TYPES = dict(Entry.CONTENT_TYPES)
-
-        if "visibility" in data:
-            if data["visibility"] not in VALID_VISIBILITY:
-                return JsonResponse({"error": f"Invalid visibility value. Must be one of: {list(VALID_VISIBILITY.keys())}"}, status=400)
-
-        if "contentType" in data:
-            if data["contentType"] not in VALID_CONTENT_TYPES:
-                return JsonResponse({"error": f"Invalid content type value. Must be one of: {list(VALID_CONTENT_TYPES.keys())}"}, status=400)
+            return JsonResponse({"error": "Invalid request body"}, status=400)
 
         if data.get("visibility") == "DELETED":
             return JsonResponse({"error": f"Use DELETE method to delete a post"}, status=400)
+
+        if "visibility" in data:
+            valid_visibilities = [v[0] for v in Entry.VISIBILITY_CHOICES]
+            if data["visibility"] not in valid_visibilities:
+                return JsonResponse({"error": f"Invalid visibility. Must be one of: {valid_visibilities}"}, status=400)
+
+        if "contentType" in data:
+            valid_content_types = [c[0] for c in Entry.CONTENT_TYPES]
+            if data["contentType"] not in valid_content_types:
+                return JsonResponse({"error": f"Invalid contentType. Must be one of: {valid_content_types}"}, status=400)
         
-        # update allowed fields; ignore read-only fields like id, author, published
         if "title" in data:
             entry.title = data["title"]
-
         if "description" in data:
             entry.description = data["description"]
-
-        incoming_content_type = data.get("contentType")
-        incoming_content = data.get("content") if "content" in data else None
-        is_image_update = incoming_content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG, Entry.APP_BASE64)
-
-        # Keep PUT behavior consistent with POST:
-        # image contentType expects base64 payload in `content`, decoded to image_upload.
-        if is_image_update:
-            if not incoming_content:
-                return JsonResponse({"error": "Image updates require base64 data in `content`."}, status=400)
-            try:
-                raw = base64.b64decode(incoming_content)
-                from PIL import Image
-                from io import BytesIO
-                from django.core.files.base import ContentFile
-                
-                image = Image.open(BytesIO(raw))
-                fmt = image.format.lower()
-
-                if not fmt:
-                    return JsonResponse({"error": "Invalid image data"}, status=400)
-                if fmt == "jpeg":
-                    ext = "jpg"
-                else:
-                    ext = fmt
-
-                entry.image_upload.save(f"api_{entry.uuid}.{ext}", ContentFile(raw), save=False)
-                entry.content = ""
-                entry.content_type = incoming_content_type
-
-            except Exception:
-                return JsonResponse({"error": "Invalid base64 image payload."}, status=400)
-        else:
-            if "content" in data:
-                entry.content = data["content"]
-            if "contentType" in data:
-                entry.content_type = data["contentType"]
-
+        if "content" in data:
+            entry.content = data["content"]
+        if "contentType" in data:
+            entry.content_type = data["contentType"]
         if "visibility" in data:
             entry.visibility = data["visibility"]
 
@@ -3282,15 +3237,15 @@ def entry_detail(request, author_serial, entry_serial):
         return JsonResponse(serialize_entry(entry, request))
 
     if request.method == "DELETE":
-        if not is_local_author:
-            return JsonResponse({"error": "Forbidden: you can only delete your own entries"}, status=403)
-        
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author != author:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+
         entry.visibility = "DELETED"
         entry.save()
-        # Re-send tombstone so remote followers drop the entry from their streams
         try_push_entry_to_remote_followers(entry, request)
         return JsonResponse({"message": "Entry deleted"}, status=200)
-    
 
 @swagger_auto_schema(
     method='get',
@@ -3319,24 +3274,33 @@ def entry_detail(request, author_serial, entry_serial):
 )
 @api_view(['GET'])
 def entry_by_fqid(request, entry_fqid):
-    fqid = unquote(str(entry_fqid or "")).strip()
-    entry = _resolve_entry_from_fqid(fqid, request)
-    if not entry:
-        return JsonResponse({"error": "Entry not found"}, status=404)
+    """
+    GET /api/entries/{ENTRY_FQID} [local]
+    Retrieve a single entry by its FQID.
+    Friends-only entries require authentication as a friend of the author.
+    """
+    #TODO: Same as above function todo
+    requesting_author = get_authenticated_author(request)
 
-    if entry.visibility == "DELETED":
+    fqid = unquote(str(entry_fqid or "")).strip().rstrip("/")
+    entry = _resolve_entry_from_fqid(fqid, request)
+
+    if not entry or entry.visibility == "DELETED":
         return JsonResponse({"error": "Entry not found"}, status=404)
 
     if entry.visibility == "PUBLIC" or entry.visibility == "UNLISTED":
         return JsonResponse(serialize_entry(entry, request))
 
     if entry.visibility == "FRIENDS":
-        requester = get_authenticated_author(request)
-        if not requester:
-            return JsonResponse({"error": "Forbidden"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author == entry.author:
+            return JsonResponse(serialize_entry(entry, request))
+        
         entry_author_fqid = get_author_fqid(entry.author, request)
-        requester_fqid = get_author_fqid(requester, request)
-        if entry.author.id == requester.id or are_friends(entry_author_fqid, requester_fqid):
+        requester_fqid = get_author_fqid(requesting_author, request)
+
+        if are_friends(entry_author_fqid, requester_fqid):
             return JsonResponse(serialize_entry(entry, request))
         return JsonResponse({"error": "Forbidden"}, status=403)
 
@@ -3425,31 +3389,38 @@ def author_entries(request, author_serial):
     If authenticated as that author, return all except DELETED.
     If not authenticated, only PUBLIC entries.
     """
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
     author = get_object_or_404(Author, id=author_serial)
-
-    is_local_author = request.user.is_authenticated and request.user == author.user
-    is_local_user = request.user.is_authenticated
-    is_remote_node = get_authenticated_node(request)
 
     if request.method == "GET":
         entries = Entry.objects.filter(author=author).exclude(visibility="DELETED").order_by("-published")
         author_fqid = get_author_fqid(author, request)
 
-        if is_local_author:
+        if requesting_node:
+            entries = entries.filter(visibility="PUBLIC")
+        elif requesting_author == author:
             pass
-        elif is_local_user and hasattr(request.user, 'author') and request.user.author and are_friends(author_fqid, get_author_fqid(request.user.author, request)):
-            pass
-        elif request.user.is_authenticated and hasattr(request.user, 'author') and request.user.author and is_following(get_author_fqid(request.user.author, request), author_fqid):
-            entries = entries.filter(visibility__in=["PUBLIC", "UNLISTED"])
+        elif requesting_author:
+            requester_fqid = get_author_fqid(requesting_author, request)
+            if are_friends(author_fqid, requester_fqid):
+                pass
+            elif is_following(requester_fqid, author_fqid):
+                entries = entries.filter(visibility__in=["PUBLIC", "UNLISTED"])
+            else:
+                entries = entries.filter(visibility="PUBLIC")
         else:
             entries = entries.filter(visibility="PUBLIC")
 
-        page_number = request.GET.get("page", 1)
-        page_size = request.GET.get("size", 5)
 
         try:
-            page_size = int(page_size)
-        except (TypeError, ValueError):
+            page_number = int(request.GET.get("page", 1))
+        except Exception:
+            page_number = 1
+
+        try:
+            page_size = int(request.GET.get("size", 10))
+        except Exception:
             page_size = 10
 
         paginator = Paginator(entries, page_size)
@@ -3461,46 +3432,121 @@ def author_entries(request, author_serial):
         except EmptyPage:
             page_obj = paginator.page(paginator.num_pages)
 
-        data = {
+        #TODO: make sure likes and comments and likes of comments are also sent
+        return JsonResponse({
             "type": "entries",
             "page_number": page_obj.number,
             "size": page_size,
             "count": paginator.count,
-            "num_pages": paginator.num_pages,
             "src": [serialize_entry(e, request) for e in page_obj.object_list],
-        }
-
-        return JsonResponse(data, status=200)
+        })
     
     elif request.method == "POST":
-        if not is_local_author:
-            return JsonResponse({"error": "Forbidden: only the author can create entries"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author != author:
+            return JsonResponse({"error": "Forbidden"}, status=403)
         
-        data = request.data if hasattr(request, 'data') else json.loads(request.body or '{}')
+        data = request.data
         if not isinstance(data, dict):
-            data = dict(data) if data else {}
+            return JsonResponse({"error": "Invalid request body"}, status=400)
         
-        # TODO make sure all fields are in the object below, and 
-        # "Be aware that Entries can be images that need base64 decoding.
-        # entries can also hyperlink to images that are public"
+        content_type = data.get("contentType", Entry.TEXT_PLAIN)
+        valid_content_types = [c[0] for c in Entry.CONTENT_TYPES]
+        if content_type not in valid_content_types:
+            return JsonResponse({"error": f"Invalid contentType. Must be one of: {valid_content_types}"}, status=400)
+
+        visibility = data.get("visibility", "PUBLIC")
+        valid_visibilities = [v[0] for v in Entry.VISIBILITY_CHOICES if v[0] != "DELETED"]
+        if visibility not in valid_visibilities:
+            return JsonResponse({"error": f"Invalid visibility. Must be one of: {valid_visibilities}"}, status=400)
 
         entry = Entry.objects.create(
-            uuid=str(uuid.uuid4()),
             author=author,
             title=data.get("title", ""),
             description=data.get("description", ""),
             content=data.get("content", ""),
-            content_type=data.get("contentType", "text/plain"),
-            visibility=data.get("visibility", "PUBLIC"),
+            content_type=content_type,
+            visibility=visibility,
         )
-        # Handle image from base64 in content
-        if entry.content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and entry.content:
-            try:
-                raw = base64.b64decode(entry.content)
-                from django.core.files.base import ContentFile
-                ext = "png" if "png" in entry.content_type else "jpg"
-                entry.image_upload.save(f"api_{entry.uuid}.{ext}", ContentFile(raw), save=True)
-            except Exception:
-                pass
         try_push_entry_to_remote_followers(entry, request)
         return JsonResponse(serialize_entry(entry, request), status=201)
+
+#TODO swagger
+@api_view(['GET'])
+def entry_as_image(request, author_serial, entry_serial):
+    """
+    GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/image [local, remote]
+    Returns the entry's content decoded as a binary image.
+    Returns 404 if the entry is not an image entry.
+    """
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
+
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    if entry.visibility == "FRIENDS":
+        if requesting_node:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+
+        if requesting_author != author:
+            entry_author_fqid = get_author_fqid(author, request)
+            requester_fqid = get_author_fqid(requesting_author, request)
+
+            if not are_friends(entry_author_fqid, requester_fqid):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+
+    # check if entry is an image
+    if entry.content_type not in IMAGE_CONTENT_TYPES:
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    try:
+        image_data = base64.b64decode(entry.content)
+    except Exception:
+        return JsonResponse({"error": "Unable to decode entry"}, status=404)
+
+    return HttpResponse(image_data, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
+
+#TODO swagger
+@api_view(['GET'])
+def entry_as_image_by_fqid(request, entry_fqid):
+    """
+    GET /api/entries/{ENTRY_FQID}/image [local, remote]
+    Returns the entry's content decoded as a binary image.
+    Returns 404 if the entry is not an image entry.
+    """
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+
+    fqid = unquote(str(entry_fqid or "")).strip().rstrip("/")
+    entry = _resolve_entry_from_fqid(fqid, request)
+
+    if not entry or entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+    
+    if entry.visibility == "FRIENDS":
+        if requesting_node:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author != entry.author:
+            entry_author_fqid = get_author_fqid(entry.author, request)
+            requester_fqid = get_author_fqid(requesting_author, request)
+            if not are_friends(entry_author_fqid, requester_fqid):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+            
+    if entry.content_type not in IMAGE_CONTENT_TYPES:
+        return JsonResponse({"error": "Entry not found"}, status=404)
+    
+    try:
+        image_data = base64.b64decode(entry.content)
+    except Exception:
+        return JsonResponse({"error": "Unable to decode entry"}, status=404)
+
+    return HttpResponse(image_data, content_type=IMAGE_CONTENT_TYPES[entry.content_type])

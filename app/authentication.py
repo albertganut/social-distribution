@@ -6,6 +6,7 @@ def get_authenticated_author(request):
     """
     Get authenticated author from request (basic auth or session)
     Return: Author or None
+    If user is signing in with basic auth (for api usage mostly), request.user is set to the User instance
     """
 
     # Session
@@ -13,7 +14,7 @@ def get_authenticated_author(request):
         return request.user.author
 
     # Basic auth
-    username, password = get_basic_auth_credentials(request)
+    username, password = _get_basic_auth_credentials(request)
     if not username or not password:
         return None
 
@@ -29,7 +30,7 @@ def get_authenticated_node(request):
     Get authenticated node from request (basic auth)
     Return: Node or None
     """
-    username, password = get_basic_auth_credentials(request)
+    username, password = _get_basic_auth_credentials(request)
 
     if not username or not password:
         return None
@@ -43,7 +44,7 @@ def get_authenticated_node(request):
     
     return None
 
-def get_basic_auth_credentials(request):
+def _get_basic_auth_credentials(request):
     auth_header = request.headers.get("Authorization")
     if not auth_header or not auth_header.startswith("Basic "):
         return None, None

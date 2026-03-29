@@ -102,7 +102,7 @@ urlpatterns = [
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
 
-    path("authors/<uuid:author_serial>/follow/", views.follow_author_view, name = "follow_author"),
+    path("authors/<uuid:author_serial>/follow/", views.follow_author_view, name="follow_author"),
     path("authors/<uuid:author_serial>/followers/", views.author_followers_view, name="author_followers_view"),
     path("authors/<uuid:author_serial>/following/", views.author_following_view, name="author_following_view"),
 
@@ -128,51 +128,46 @@ urlpatterns = [
 
     ### AUTHORS API
     # GET collection of authors (local/remote)
-    path("api/authors/", api_views.authors_list, name = "authors_list"),
+    path("api/authors/", api_views.authors_list, name="authors_list"),
 
     ### SINGLE AUTHORS API
     # GET/PUT a single author by UUID (local - GET PUT, remote - GET)
-    path("api/authors/<uuid:author_identifier>/", api_views.author_detail, name = "author_detail"),
+    path("api/authors/<uuid:author_identifier>/", api_views.author_detail, name="author_detail"),
 
     ### FOLLOWING API
     # GET a list of authors who author_serial is following (local)
-    path("api/authors/<uuid:author_serial>/following/", api_views.author_following, name = "author_following"),
+    path("api/authors/<uuid:author_serial>/following/", api_views.author_following, name="author_following"),
 
     # DELETE/GET/PUT check, create, or delete a follow on a specific user (local)
-    path("api/authors/<uuid:author_serial>/following/<path:foreign_author_fqid>/", api_views.author_following_user, name = "author_following_user"),
+    path("api/authors/<uuid:author_serial>/following/<path:foreign_author_fqid>/", api_views.author_following_user, name="author_following_user"),
 
     ### FOLLOWERS API
     # GET a list of authors who are following author_serial (local)
     path("api/authors/<uuid:author_serial>/followers/", api_views.author_followers, name="author_followers"),
-    path("api/authors/<uuid:author_serial>/followers", api_views.author_followers),
 
     # GET/PUT/DELETE a specific follower relationship (local - GET PUT DELETE, remote - GET)
     path("api/authors/<uuid:author_serial>/followers/<path:foreign_author_fqid>/", api_views.author_followers_user, name="author_followers_user"),
-    path("api/authors/<uuid:author_serial>/followers/<path:foreign_author_fqid>", api_views.author_followers_user),
 
     ### FOLLOW REQUEST API
     # GET the list of authors that want to follow author_serial (local)
-    path("api/authors/<uuid:author_serial>/follow_requests/", api_views.author_follow_requests, name = "author_follow_requests"),
-    path("api/authors/<uuid:author_serial>/follow_requests", api_views.author_follow_requests),
-
-    # POST send a follow request to author_serial
-    # Uses api/authors/<uuid:author_serial>/inbox
+    path("api/authors/<uuid:author_serial>/follow_requests/", api_views.author_follow_requests, name="author_follow_requests"),
 
     ### ENTRIES API
     # GET/PUT/DELETE a single entry by serial (spec: authors cannot modify others' entries) (local - GET DELETE PUT, remote - GET)
-    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/', api_views.entry_detail, name='entry_detail'),
-    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>', api_views.entry_detail),
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/', api_views.entry_detail, name="entry_detail"),
 
     # GET the public entry whose URL is entry_fqid (friends only must be authenticated) (local)
     path("api/entries/<path:entry_fqid>/", api_views.entry_by_fqid, name = "entry_by_fqid"),
-    path("api/entries/<path:entry_fqid>", api_views.entry_by_fqid),
 
     # GET/POST creation url if post, get recent entries from author if get (local - GET POST, remote - GET)
-    path('api/authors/<uuid:author_serial>/entries/', api_views.author_entries, name='author_entries'),
-    path('api/authors/<uuid:author_serial>/entries', api_views.author_entries),
+    path('api/authors/<uuid:author_serial>/entries/', api_views.author_entries, name="author_entries"),
 
     ### IMAGE ENTRIES
+    # GET local/remote for a public entry converted to binary
+    path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/image/', api_views.entry_as_image, name="entry_as_image"),
 
+    # GET local/remote for a public entry converted to binary
+    path('api/entries/<path:entry_fqid>/image/', api_views.entry_as_image_by_fqid, name="entry_as_image_by_fqid"),
     ### COMMENTS API
 
     # SINGLE AUTHOR API by FQID (must stay after nested /api/authors/... routes)
