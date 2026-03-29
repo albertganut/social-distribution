@@ -1,5 +1,8 @@
 # .gitignore for Python projects, including Django and Flask
 
+entry_images/*
+!entry_images/.gitkeep
+
 # Python
 __pycache__/
 *.py[cod]
