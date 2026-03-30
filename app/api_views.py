@@ -979,8 +979,7 @@ def create_like(request, author_serial):
         if not like:
             return JsonResponse({"message": "Like removed"}, status=200)
         target = like_activity_target_author(like.object_fqid, request)
-        if like.fqid:
-            forward_unlike_inbox(target, requesting_author, like.fqid, like.object_fqid, request)
+        forward_unlike_inbox(target, requesting_author, like.fqid, like.object_fqid, request)
         like.delete()
         return JsonResponse({"message": "Like removed"}, status=200)
 
@@ -1112,12 +1111,56 @@ def handle_inbox_like(author, like_obj, request):
     )
 
 
-def handle_inbox_unlike(_author, unlike_obj, _request):
-    """Remove a like previously received via inbox (cross-node unlike). id = like FQID."""
+def _inbox_unlike_liker_fqid(unlike_obj):
+    """Zooper-style unlike may use string `actor`; others use `author` object only."""
+    actor = unlike_obj.get("actor")
+    if isinstance(actor, str) and actor.strip():
+        return _normalize_fqid_url(actor)
+    if isinstance(actor, dict):
+        aid = actor.get("id")
+        if aid:
+            return _normalize_fqid_url(aid)
+    author_obj = unlike_obj.get("author")
+    if isinstance(author_obj, dict):
+        aid = author_obj.get("id")
+        if aid:
+            return _normalize_fqid_url(aid)
+    if isinstance(author_obj, str) and author_obj.strip():
+        return _normalize_fqid_url(author_obj)
+    return ""
+
+
+def handle_inbox_unlike(_author, unlike_obj, request):
+    """
+    Remove a like from inbox. Prefer `id` (like FQID). If absent, match by `object`
+    (entry/comment FQID) plus liker from `actor` (string) and/or `author` (Zooper).
+    """
     like_fqid = unlike_obj.get("id")
-    if not like_fqid:
+    if like_fqid:
+        fq = _normalize_fqid_url(str(like_fqid).strip())
+        if fq:
+            Like.objects.filter(fqid=fq).delete()
         return
-    Like.objects.filter(fqid=like_fqid).delete()
+
+    object_fqid = unlike_obj.get("object")
+    if not object_fqid:
+        logger.warning("handle_inbox_unlike: missing id and object")
+        return
+
+    liker_fqid = _inbox_unlike_liker_fqid(unlike_obj)
+    if not liker_fqid:
+        logger.warning("handle_inbox_unlike: missing actor/author for object-based unlike")
+        return
+
+    raw_object = _normalize_fqid_url(object_fqid)
+    match_aliases = _like_object_match_aliases(raw_object, request)
+    if not match_aliases:
+        Like.objects.filter(
+            author_id=liker_fqid,
+            object_fqid=_normalize_fqid_url(object_fqid),
+        ).delete()
+        return
+    Like.objects.filter(author_id=liker_fqid, object_fqid__in=match_aliases).delete()
 
 
 def like_activity_target_author(object_fqid, request):
@@ -1136,16 +1179,24 @@ def like_activity_target_author(object_fqid, request):
 
 def forward_unlike_inbox(target_author, liker_author, like_fqid, object_fqid, request):
     """Notify target author's inbox so remote nodes remove the like row."""
-    if not target_author or not like_fqid or not liker_author:
+    if not target_author or not liker_author or not object_fqid:
         return
     if target_author.id == liker_author.id:
         return
+    liker_fqid_str = liker_author.fqid or get_author_fqid(liker_author, request)
+    if not liker_fqid_str:
+        logger.warning("forward_unlike_inbox: liker has no fqid")
+        return
+    name = liker_author.display_name or liker_author.username or "Author"
     unlike_payload = {
         "type": "unlike",
-        "id": like_fqid,
         "object": object_fqid,
+        "actor": liker_fqid_str,
         "author": serialize_author(liker_author, request),
+        "summary": f"{name} removed their like",
     }
+    if like_fqid:
+        unlike_payload["id"] = like_fqid
     if target_author.is_local:
         handle_inbox_unlike(target_author, unlike_payload, request)
         return
@@ -1162,8 +1213,7 @@ def forward_unlike_inbox(target_author, liker_author, like_fqid, object_fqid, re
 def _delete_like_and_fanout_unlike(existing, request):
     """Remove a like and forward unlike to the same inbox target as like creation."""
     target = like_activity_target_author(existing.object_fqid, request)
-    if existing.fqid:
-        forward_unlike_inbox(target, existing.author, existing.fqid, existing.object_fqid, request)
+    forward_unlike_inbox(target, existing.author, existing.fqid, existing.object_fqid, request)
     existing.delete()
 
 
@@ -1172,7 +1222,7 @@ def _delete_like_and_fanout_unlike(existing, request):
     operation_description=(
         "Receive ActivityStreams items in an author's inbox. Used for node-to-node federation.\n\n"
         "**Authentication:** Remote nodes must use HTTP Basic Auth (node credentials). Local requests may use session.\n\n"
-        "**Accepted types:** `comment`, `entry`, `follow`, `like` / `Like`, `unlike` (remove like by like FQID `id`), `delete` (remove comment; `object`=comment FQID, `actor`=author object).\n\n"
+        "**Accepted types:** `comment`, `entry`, `follow`, `like` / `Like`, `unlike` (remove like: `id`=like FQID, or `object`+`actor` string / `author`), `delete` (remove comment; `object`=comment FQID, `actor`=author object).\n\n"
         "**Payload format:** Varies by type. See examples. Each type has a different required structure."
     ),
     request_body=openapi.Schema(
