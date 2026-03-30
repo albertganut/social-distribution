@@ -103,22 +103,19 @@ class EntriesAPITestCase(TestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    def test_put_entry_image_base64_decodes_to_image_upload(self):
+    def test_put_entry_image_base64_stores_in_content(self):
         self.client.login(username="author", password="pass")
         url = f"/api/authors/{self.user_author.author.id}/entries/{self.public_entry.uuid}/"
-        png_bytes = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9p8f9x0AAAAASUVORK5CYII="
-        )
+        b64_str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9p8f9x0AAAAASUVORK5CYII="
         payload = {
             "contentType": "image/png;base64",
-            "content": base64.b64encode(png_bytes).decode("utf-8"),
+            "content": b64_str,
         }
         response = self.client.put(url, data=json.dumps(payload), content_type="application/json")
         self.assertEqual(response.status_code, 200)
         self.public_entry.refresh_from_db()
         self.assertEqual(self.public_entry.content_type, "image/png;base64")
-        self.assertTrue(bool(self.public_entry.image_upload))
-        self.assertEqual(self.public_entry.content, "")
+        self.assertEqual(self.public_entry.content, b64_str)
 
     def test_put_entry_image_invalid_base64_returns_400(self):
         self.client.login(username="author", password="pass")

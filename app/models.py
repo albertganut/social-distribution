@@ -79,6 +79,24 @@ class Entry(models.Model):
 
         super().save(*args, **kwargs)
 
+    @property
+    def is_image_entry(self):
+        return self.content_type in (self.IMAGE_PNG, self.IMAGE_JPEG)
+
+    @property
+    def has_displayable_image(self):
+        """True if this entry has an image (base64 in content or legacy file)."""
+        return (self.is_image_entry and self.content) or bool(self.image_upload)
+
+    @property
+    def display_image_src(self):
+        """Returns data URI for base64 images, or legacy file URL for old entries."""
+        if self.is_image_entry and self.content:
+            return f"data:{self.content_type},{self.content}"
+        if self.image_upload:
+            return self.image_upload.url
+        return ""
+
     def __str__(self):
         return f"{self.title} by {self.author.username}"
 
@@ -86,11 +104,22 @@ class Entry(models.Model):
 class EntryImage(models.Model):
     """Additional images for a post (supplements image_upload)."""
     entry = models.ForeignKey(Entry, on_delete=models.CASCADE, related_name='entry_images')
-    image = models.ImageField(upload_to='entry_images/')
+    image = models.ImageField(upload_to='entry_images/', blank=True, null=True)
+    image_data = models.TextField(blank=True, default='', help_text="Base64-encoded image data")
+    image_content_type = models.CharField(max_length=50, blank=True, default='', help_text="e.g. image/png;base64")
     order = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ['order', 'id']
+
+    @property
+    def display_image_src(self):
+        """Returns data URI or legacy file URL."""
+        if self.image_data and self.image_content_type:
+            return f"data:{self.image_content_type},{self.image_data}"
+        if self.image:
+            return self.image.url
+        return ""
 
     def __str__(self):
         return f"Image for {self.entry.title}"

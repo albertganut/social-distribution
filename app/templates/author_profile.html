@@ -288,13 +288,13 @@
                             {% endif %}
                         </div>
                         <div class="profile-entry-content">
-                            {% if entry.image_upload or entry.entry_images.all %}
+                            {% if entry.has_displayable_image or entry.entry_images.all %}
                                 <div class="profile-entry-images">
-                                    {% if entry.image_upload %}
-                                    <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="profile-entry-img" loading="lazy" onerror="this.style.display='none'">
+                                    {% if entry.has_displayable_image %}
+                                    <img src="{{ entry.display_image_src }}" alt="{{ entry.title }}" class="profile-entry-img" loading="lazy" onerror="this.style.display='none'">
                                     {% endif %}
                                     {% for img in entry.entry_images.all %}
-                                    <img src="{{ img.image.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="profile-entry-img" loading="lazy" onerror="this.style.display='none'">
+                                    <img src="{{ img.display_image_src }}" alt="{{ entry.title }}" class="profile-entry-img" loading="lazy" onerror="this.style.display='none'">
                                     {% endfor %}
                                 </div>
                             {% endif %}

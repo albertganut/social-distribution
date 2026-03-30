@@ -181,34 +181,38 @@ def serialize_entry(entry, request, for_remote=False):
         "visibility": entry.visibility
     }
 
-    # Primary image: embed as base64 when we have image_upload (regardless of content_type for remote)
-    if has_primary_image:
+    if entry.is_image_entry and entry.content:
+        data["content"] = entry.content
+    elif has_primary_image:
         try:
             with entry.image_upload.open("rb") as f:
                 raw = f.read()
-            encoded = base64.b64encode(raw).decode("utf-8")
-            data["content"] = encoded
-            if for_remote or content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG):
-                data["contentType"] = Entry.IMAGE_PNG if (entry.image_upload.name or "").lower().endswith(".png") else Entry.IMAGE_JPEG
+            data["content"] = base64.b64encode(raw).decode("utf-8")
+            data["contentType"] = Entry.IMAGE_PNG if (entry.image_upload.name or "").lower().endswith(".png") else Entry.IMAGE_JPEG
         except Exception:
             data["content"] = entry.content or ""
     else:
         data["content"] = entry.content or ""
 
-    # Additional images (EntryImage) for remote: include as base64 array
     if for_remote:
         extra_images = []
         for ei in entry.entry_images.order_by("order"):
-            try:
-                with ei.image.open("rb") as f:
-                    raw = f.read()
-                ext = "png" if (ei.image.name or "").lower().endswith(".png") else "jpg"
+            if ei.image_data and ei.image_content_type:
                 extra_images.append({
-                    "contentType": f"image/{ext};base64",
-                    "content": base64.b64encode(raw).decode("utf-8"),
+                    "contentType": ei.image_content_type,
+                    "content": ei.image_data,
                 })
-            except Exception:
-                pass
+            elif ei.image:
+                try:
+                    with ei.image.open("rb") as f:
+                        raw = f.read()
+                    ext = "png" if (ei.image.name or "").lower().endswith(".png") else "jpg"
+                    extra_images.append({
+                        "contentType": f"image/{ext};base64",
+                        "content": base64.b64encode(raw).decode("utf-8"),
+                    })
+                except Exception:
+                    pass
         if extra_images:
             data["images"] = extra_images
 
@@ -2616,6 +2620,15 @@ def entry_detail(request, author_serial, entry_serial):
             if data["contentType"] not in valid_content_types:
                 return JsonResponse({"error": f"Invalid contentType. Must be one of: {valid_content_types}"}, status=400)
         
+        effective_ct = data.get("contentType", entry.content_type)
+        raw_content = data.get("content", entry.content)
+
+        if effective_ct in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and raw_content:
+            try:
+                base64.b64decode(raw_content, validate=True)
+            except Exception:
+                return JsonResponse({"error": "Invalid base64 content for image entry"}, status=400)
+
         if "title" in data:
             entry.title = data["title"]
         if "description" in data:
@@ -2896,16 +2909,25 @@ def entry_as_image(request, author_serial, entry_serial):
             if not are_friends(entry_author_fqid, requester_fqid):
                 return JsonResponse({"error": "Forbidden"}, status=403)
 
-    # check if entry is an image
     if entry.content_type not in IMAGE_CONTENT_TYPES:
         return JsonResponse({"error": "Entry not found"}, status=404)
 
-    try:
-        image_data = base64.b64decode(entry.content)
-    except Exception:
-        return JsonResponse({"error": "Unable to decode entry"}, status=404)
+    if entry.content:
+        try:
+            image_bytes = base64.b64decode(entry.content)
+        except Exception:
+            return JsonResponse({"error": "Unable to decode entry"}, status=404)
+        return HttpResponse(image_bytes, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
 
-    return HttpResponse(image_data, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
+    if entry.image_upload:
+        try:
+            with entry.image_upload.open("rb") as f:
+                image_bytes = f.read()
+            return HttpResponse(image_bytes, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
+        except Exception:
+            pass
+
+    return JsonResponse({"error": "Unable to decode entry"}, status=404)
 
 #TODO swagger
 @api_view(['GET'])
@@ -2938,12 +2960,22 @@ def entry_as_image_by_fqid(request, entry_fqid):
     if entry.content_type not in IMAGE_CONTENT_TYPES:
         return JsonResponse({"error": "Entry not found"}, status=404)
     
-    try:
-        image_data = base64.b64decode(entry.content)
-    except Exception:
-        return JsonResponse({"error": "Unable to decode entry"}, status=404)
+    if entry.content:
+        try:
+            image_bytes = base64.b64decode(entry.content)
+        except Exception:
+            return JsonResponse({"error": "Unable to decode entry"}, status=404)
+        return HttpResponse(image_bytes, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
 
-    return HttpResponse(image_data, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
+    if entry.image_upload:
+        try:
+            with entry.image_upload.open("rb") as f:
+                image_bytes = f.read()
+            return HttpResponse(image_bytes, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
+        except Exception:
+            pass
+
+    return JsonResponse({"error": "Unable to decode entry"}, status=404)
 
 @swagger_auto_schema(
     method='get',

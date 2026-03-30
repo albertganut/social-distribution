@@ -195,10 +195,10 @@
                 <article class="entry fade-in" data-index="{{ forloop.counter0 }}" data-entry-uuid="{{ entry.uuid }}">
                     <a href="{% url 'entry_detail' entry.uuid %}" class="entry-image-link">
                         <div class="entry-image-wrapper">
-                            {% if entry.image_upload %}
-                                <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="entry-image" onerror="this.style.display='none'">
+                            {% if entry.has_displayable_image %}
+                                <img src="{{ entry.display_image_src }}" alt="{{ entry.title }}" class="entry-image" onerror="this.style.display='none'">
                             {% elif entry.entry_images.first %}
-                                <img src="{{ entry.entry_images.first.image.url }}?t={{ entry.uuid }}" alt="{{ entry.title }}" class="entry-image" onerror="this.style.display='none'">
+                                <img src="{{ entry.entry_images.first.display_image_src }}" alt="{{ entry.title }}" class="entry-image" onerror="this.style.display='none'">
                             {% else %}
                                 <div class="entry-image-placeholder" style="--entry-color: {% cycle '#6C5CE7' '#00B894' '#FDCB6E' '#E17055' '#0984E3' '#A29BFE' %}">
                                     <div class="entry-image-icon">📊</div>
@@ -235,7 +235,7 @@
                         <div class="entry-excerpt">
                             {% if entry.description %}
                                 {{ entry.description|striptags|truncatewords:25 }}
-                            {% elif entry.content and not entry.image_upload and not entry.entry_images.first %}
+                            {% elif entry.content and not entry.has_displayable_image and not entry.entry_images.first %}
                                 {{ entry.content|striptags|truncatewords:25 }}
                             {% else %}
                                 View this post to see the full content.

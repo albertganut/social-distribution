@@ -135,7 +135,7 @@
                         </div>
                     </div>
 
-                    <div class="form-group" id="content-field-group" {% if entry.image_upload %}style="display: none;"{% endif %}>
+                    <div class="form-group" id="content-field-group" {% if entry.has_displayable_image %}style="display: none;"{% endif %}>
                         <label class="form-label" for="{{ form.content.id_for_label }}">Content (Optional - Text or Markdown)</label>
                         {{ form.content }}
                         {% if form.content.errors %}
@@ -148,17 +148,17 @@
                     <div class="form-group ios-images-section">
                         <label class="form-label">Images</label>
                         <div class="ios-image-picker">
-                            {% if entry.image_upload or entry.entry_images.all %}
+                            {% if entry.has_displayable_image or entry.entry_images.all %}
                             <div class="ios-existing-grid">
-                                {% if entry.image_upload %}
+                                {% if entry.has_displayable_image %}
                                 <div class="ios-thumb-existing">
-                                    <img src="{{ entry.image_upload.url }}?t={{ entry.uuid }}" alt="" loading="lazy" onerror="this.parentElement.style.display='none'">
+                                    <img src="{{ entry.display_image_src }}" alt="" loading="lazy" onerror="this.parentElement.style.display='none'">
                                     <span class="ios-thumb-badge">1</span>
                                 </div>
                                 {% endif %}
                                 {% for img in entry.entry_images.all %}
                                 <div class="ios-thumb-existing">
-                                    <img src="{{ img.image.url }}?t={{ entry.uuid }}" alt="" loading="lazy" onerror="this.parentElement.style.display='none'">
+                                    <img src="{{ img.display_image_src }}" alt="" loading="lazy" onerror="this.parentElement.style.display='none'">
                                     <span class="ios-thumb-badge">{{ forloop.counter|add:1 }}</span>
                                 </div>
                                 {% endfor %}
@@ -166,7 +166,7 @@
                             {% endif %}
                             <input type="file" name="new_images" id="id_new_images" multiple accept="image/*" class="ios-image-input" tabindex="-1">
                             <div class="ios-drop-zone ios-drop-zone-compact" tabindex="0" role="button" aria-label="Add or replace images">
-                                <div class="ios-empty-state {% if entry.image_upload or entry.entry_images.all %}is-hidden{% endif %}" id="ios-empty-edit">
+                                <div class="ios-empty-state {% if entry.has_displayable_image or entry.entry_images.all %}is-hidden{% endif %}" id="ios-empty-edit">
                                     <div class="ios-drop-icon">
                                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                                             <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
@@ -176,7 +176,7 @@
                                     </div>
                                     <span class="ios-drop-text">Drop or tap to add images</span>
                                 </div>
-                                <div class="ios-has-images-state {% if not entry.image_upload and not entry.entry_images.all %}is-hidden{% endif %}">
+                                <div class="ios-has-images-state {% if not entry.has_displayable_image and not entry.entry_images.all %}is-hidden{% endif %}">
                                     <div class="ios-preview-grid has-items"></div>
                                     <button type="button" class="ios-add-btn">Add or replace images</button>
                                 </div>

@@ -67,18 +67,25 @@ def create_entry(request):
             entry = form.save(commit=False)
             entry.author = current_author
             entry.save()
-            # Unified images: first -> image_upload, rest -> EntryImage
             images = request.FILES.getlist('images')
             if images:
-                entry.image_upload = images[0]
-                entry.save(update_fields=['image_upload'])
+                raw = images[0].read()
+                encoded = base64.b64encode(raw).decode('utf-8')
+                ext = (images[0].name or '').lower()
+                ct = Entry.IMAGE_PNG if ext.endswith('.png') else Entry.IMAGE_JPEG
+                entry.content = encoded
+                entry.content_type = ct
+                entry.save(update_fields=['content', 'content_type'])
                 for idx, f in enumerate(images[1:], start=0):
-                    EntryImage.objects.create(entry=entry, image=f, order=idx)
-            else:
-                # Fallback: legacy image_upload + additional_images
-                for idx, f in enumerate(request.FILES.getlist('additional_images', [])):
-                    EntryImage.objects.create(entry=entry, image=f, order=idx)
-            # Push to remote followers (federation)
+                    f_raw = f.read()
+                    f_ext = (f.name or '').lower()
+                    f_ct = 'image/png;base64' if f_ext.endswith('.png') else 'image/jpeg;base64'
+                    EntryImage.objects.create(
+                        entry=entry,
+                        image_data=base64.b64encode(f_raw).decode('utf-8'),
+                        image_content_type=f_ct,
+                        order=idx,
+                    )
             try_push_entry_to_remote_followers(entry, request)
             return redirect('stream')
     else:
@@ -1019,31 +1026,35 @@ def edit_entry_view(request, pk):
         if form.is_valid():
             entry = form.save(commit=False)
             entry.save()
-            # Unified new_images:
-            # if no primary image yet, first becomes image_upload
-            # otherwise append all new images as EntryImage (dont overwrite existing primary image)
             new_images = request.FILES.getlist('new_images')
             if new_images:
-                if not entry.image_upload:
-                    entry.image_upload = new_images[0]
-                    entry.save(update_fields=['image_upload'])
+                if not entry.has_displayable_image:
+                    raw = new_images[0].read()
+                    ext = (new_images[0].name or '').lower()
+                    ct = Entry.IMAGE_PNG if ext.endswith('.png') else Entry.IMAGE_JPEG
+                    entry.content = base64.b64encode(raw).decode('utf-8')
+                    entry.content_type = ct
+                    entry.save(update_fields=['content', 'content_type'])
                     images_to_append = new_images[1:]
                 else:
                     images_to_append = new_images
 
                 for idx, f in enumerate(images_to_append):
-                    EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
-            else:
-                # Legacy: image_upload replace + additional_images append
-                add_images = request.FILES.getlist('additional_images', [])
-                for idx, f in enumerate(add_images):
-                    EntryImage.objects.create(entry=entry, image=f, order=entry.entry_images.count() + idx)
+                    f_raw = f.read()
+                    f_ext = (f.name or '').lower()
+                    f_ct = 'image/png;base64' if f_ext.endswith('.png') else 'image/jpeg;base64'
+                    EntryImage.objects.create(
+                        entry=entry,
+                        image_data=base64.b64encode(f_raw).decode('utf-8'),
+                        image_content_type=f_ct,
+                        order=entry.entry_images.count() + idx,
+                    )
             try_push_entry_to_remote_followers(entry, request)
             return redirect("entry_detail", pk=entry.uuid)
     else:
         form = EntryForm(instance=entry)
 
-    is_image = bool(entry.image_upload or entry.entry_images.exists() or entry.content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG))
+    is_image = bool(entry.has_displayable_image or entry.entry_images.exists())
     return render(request, "edit_entry.html", {
         "form": form,
         "entry": entry,

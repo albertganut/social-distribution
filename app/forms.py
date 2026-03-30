@@ -6,12 +6,11 @@ from .models import Entry, Author, Follow, FollowRequest, Node
 class EntryForm(forms.ModelForm):
     class Meta:
         model = Entry
-        fields = ['title', 'description', 'content', 'image_upload', 'visibility', 'content_type']
+        fields = ['title', 'description', 'content', 'visibility', 'content_type']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['content'].required = False
-        self.fields['image_upload'].required = False
         self.fields['title'].required = False
 
 class AuthorProfileForm(forms.ModelForm):

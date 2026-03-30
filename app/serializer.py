@@ -3,7 +3,7 @@ def get_base_url(request):
     return f"{request.scheme}://{request.get_host()}"
 
 
-def serialize_author(author, request):
+def serialize_author(author, request, **kwargs):
     """
     Serialize author to API format.
     """
