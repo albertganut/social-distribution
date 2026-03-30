@@ -3,7 +3,7 @@ API views for CMPUT 404 SocialDistribution specification.
 Implements comment endpoints, inbox, and stream/entries with visibility rules.
 """
 import json, base64, uuid, logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 from django.http import JsonResponse, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -176,7 +176,7 @@ def serialize_entry(entry, request, for_remote=False):
         "title": entry.title,
         "description": entry.description,
         "contentType": content_type,
-        "author": serialize_author(entry.author, request, for_remote=for_remote),
+        "author": serialize_author(entry.author, request),
         "published": entry.published.isoformat(),
         "visibility": entry.visibility
     }
@@ -218,7 +218,7 @@ def serialize_entry(entry, request, for_remote=False):
 def _build_likes_response(object_fqid, request, page=1, size=50, collection_web=None):
     """Build likes object for an entry or comment. Optional collection_web for alternate-API compat (HTML permalink)."""
     base_url = get_base_url(request)
-    likes = Like.objects.filter(object=object_fqid).order_by('-published')
+    likes = Like.objects.filter(object_fqid=object_fqid).order_by('-published')
     paginator = Paginator(likes, size)
     try:
         page_obj = paginator.page(page)
@@ -245,48 +245,35 @@ def _build_likes_response(object_fqid, request, page=1, size=50, collection_web=
 
 def serialize_like(like, request):
     """Serialize like to API format."""
-    if like.author_id:
-        try:
-            author_obj = serialize_author(Author.objects.get(id=like.author_id), request)
-        except Author.DoesNotExist:
-            author_obj = {"type": "author", "id": like.author_fqid or str(like.author_id)}
-    elif like.author_object:
-        author_obj = like.author_object
-    else:
-        author_obj = {"type": "author", "id": like.author_fqid or ""}
     return {
         "type": "like",
-        "author": author_obj,
+        "author": serialize_author(like.author, request),
         "published": like.published.isoformat(),
-        "id": like.id,
-        "object": like.object
+        "id": like.fqid,
+        "object": like.object_fqid,
     }
 
 
 def serialize_comment(comment, request, include_likes=True):
     """Serialize comment to API format with optional nested likes."""
-    if comment.author_id:
-        author_obj = serialize_author(Author.objects.get(id=comment.author_id), request)
-    elif comment.author_object:
-        author_obj = comment.author_object
-    else:
-        author_obj = {"type": "author", "id": comment.author_fqid or ""}
     base_url = get_base_url(request)
-    web = f"{base_url}/entry/{comment.entry_local.uuid}/" if comment.entry_local else (base_url + "/")
+
+    author_obj = serialize_author(comment.author, request)
+
+    entry_web = f"{base_url}/authors/{comment.entry.author.id}/entries/{comment.entry.uuid}/"
     result = {
         "type": "comment",
         "author": author_obj,
         "comment": comment.comment,
         "contentType": comment.contentType,
         "published": comment.published.isoformat(),
-        "id": comment.id,
-        "entry": comment.entry_fqid,
-        "web": web
+        "id": comment.fqid,
+        "entry": comment.entry.fqid,
+        "web": entry_web,
     }
-    if comment.parent_id:
-        result["parent"] = comment.parent_id
-    if include_likes:
-        result["likes"] = _build_likes_response(comment.id, request, page=1, size=50)
+
+    #if include_likes:
+        #result["likes"] = _build_likes_response(comment.id, request, page=1, size=50)
     return result
 
 def get_requesting_author(request):
@@ -314,6 +301,23 @@ def can_access_friends_only_comments(requester, entry, comments_qs, request):
         return True
     return False
 
+
+def forward_comment_to_inbox(comment, entry, request):
+    """Forward comment to remote author's inbox using Node credentials."""
+    entry_author = entry.author
+    comment_payload = serialize_comment(comment, request, include_likes=False)
+    if entry_author.is_local:
+        handle_inbox_comment(entry_author, comment_payload, request)
+    else:
+        if not entry_author.fqid:
+            logger.warning(f"Cannot forward comment to remote author - no FQID set")
+            return
+        parsed = urlparse(entry_author.fqid)
+        node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+        inbox_url = f"{entry_author.fqid.rstrip('/')}/inbox"
+        success = post_to_remote_inbox(node, inbox_url, comment_payload)
+        if not success:
+            logger.warning(f"Failed to forward comment {comment.uuid} to remote inbox {inbox_url}")
 
 def is_local_url(url, request):
     """Check if URL is local to this node"""
@@ -472,390 +476,73 @@ def _collect_like_recipient_fqids(target_author_fqids):
     return recipients
 
 
-def forward_to_inbox(comment_obj, target_author_fqid, request):
-    """Forward comment to remote author's inbox using Node credentials."""
-    try:
-        parsed = urlparse(target_author_fqid)
-        if not parsed.scheme or not parsed.netloc:
-            return False
-        base = f"{parsed.scheme}://{parsed.netloc}"
-        node_base = f"{base}/api/"
-        node = get_node_for_host(node_base)
-        if not node:
-            return False
-        author_id = _extract_author_id_from_fqid(target_author_fqid)
-        if not author_id:
-            return False
-        inbox_url = f"{base}/api/authors/{author_id}/inbox"
-        return post_to_remote_inbox(node, inbox_url, comment_obj)
-    except Exception as e:
-        logger.warning("Error forwarding comment to inbox: %s", e)
-        return False
-
-
-@swagger_auto_schema(
-    method='get',
-    operation_description=(
-        "List all comments made by an author across entries. For remote callers, only comments on PUBLIC or UNLISTED entries are included."
-    ),
-    manual_parameters=[
-        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
-        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
-    ],
-    responses={
-        200: openapi.Response(
-            'Paginated comments by author',
-            examples={"application/json": {
-                "type": "comments",
-                "id": "http://testserver/api/authors/111/commented",
-                "page_number": 1,
-                "size": 5,
-                "count": 3,
-                "src": [
-                    {
-                        "type": "comment",
-                        "id": "http://testserver/api/authors/111/commented/xyz-456",
-                        "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
-                        "comment": "Great post!",
-                        "contentType": "text/plain",
-                        "published": "2024-03-14T11:00:00.000Z",
-                        "entry": "http://testserver/api/authors/222/entries/uuid",
-                        "web": "http://testserver/entry/uuid/",
-                        "likes": {"type": "likes", "id": "http://testserver/api/authors/111/commented/xyz-456/likes", "page_number": 1, "size": 50, "count": 0, "src": []}
-                    }
-                ]
-            }}
-        ),
-        404: openapi.Response('Author not found', examples={"application/json": {"error": "Author not found"}})
-    }
-)
-@swagger_auto_schema(
-    method='post',
-    operation_description=(
-        "Create a comment on an entry or reply to another comment.\n\n"
-        "**Authentication:** Required. Use HTTP Basic Auth or session.\n\n"
-        "**Visibility rules:** PUBLIC/UNLISTED entries — anyone can comment. FRIENDS entries — only friends of the post author.\n\n"
-        "**Top-level comment:** Provide `entry` (entry FQID). **Reply:** Provide `parent` (parent comment FQID). `inReplyTo` is also accepted as an alias for `parent`.\n\n"
-        "**contentType:** Must be `text/plain` or `text/markdown`. Max 2000 characters."
-    ),
-    request_body=openapi.Schema(
-        type=openapi.TYPE_OBJECT,
-        required=['type', 'comment'],
-        properties={
-            'type': openapi.Schema(type=openapi.TYPE_STRING, default='comment'),
-            'entry': openapi.Schema(type=openapi.TYPE_STRING, description='Entry FQID (for top-level)'),
-            'parent': openapi.Schema(type=openapi.TYPE_STRING, description='Parent comment FQID (for replies)'),
-            'inReplyTo': openapi.Schema(type=openapi.TYPE_STRING, description='Alias for parent comment FQID (for replies)'),
-            'comment': openapi.Schema(type=openapi.TYPE_STRING),
-            'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
-        },
-        example={
-            "type": "comment",
-            "entry": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-            "comment": "Great post! Really enjoyed reading this.",
-            "contentType": "text/plain"
-        }
-    ),
-    responses={
-        201: openapi.Response(
-            'Comment created and returned',
-            examples={"application/json": {
-                "type": "comment",
-                "id": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/commented/abc123",
-                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
-                "comment": "Great post! Really enjoyed reading this.",
-                "contentType": "text/plain",
-                "published": "2024-03-14T12:00:00.000Z",
-                "entry": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-                "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/",
-                "likes": {"type": "likes", "id": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/commented/abc123/likes", "page_number": 1, "size": 50, "count": 0, "src": []}
-            }}
-        ),
-        200: openapi.Response('Duplicate comment — returns existing comment (same author, text, entry within 5 seconds)'),
-        400: openapi.Response('Bad request', examples={"application/json": {"error": "comment is required"}}),
-        401: openapi.Response('Unauthorized', examples={"application/json": {"error": "Authentication required"}}),
-        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}}),
-        404: openapi.Response('Not found', examples={"application/json": {"error": "Entry not found"}})
-    }
-)
-@csrf_exempt
-@api_view(['GET', 'POST'])
-def create_comment(request, author_serial):
-    """
-    POST /api/authors/{AUTHOR_SERIAL}/commented - Create a comment.
-    GET /api/authors/{AUTHOR_SERIAL}/commented - List comments by that author.
-    """
-    if request.method == 'GET':
-        return _get_author_commented_response(request, author_serial)
-    try:
-        # Use request.data for DRF Request (avoids "cannot access body after reading" error)
-        data = request.data if hasattr(request, 'data') else json.loads(request.body)
-        if not isinstance(data, dict):
-            data = dict(data) if data else {}
-        
-        # Validate required fields
-        if data.get("type") != "comment":
-            return JsonResponse({"error": "type must be 'comment'"}, status=400)
-        
-        entry_fqid = (data.get("entry") or "").strip() or None
-        parent_fqid = (data.get("parent") or data.get("inReplyTo") or "").strip() or None
-        comment_text = data.get("comment")
-        content_type = data.get("contentType", "text/plain")
-
-        if comment_text is None or (isinstance(comment_text, str) and not comment_text.strip()):
-            return JsonResponse({"error": "comment is required"}, status=400)
-        comment_text = str(comment_text).strip()
-        if len(comment_text) > 2000:
-            return JsonResponse({"error": "comment is too long (max 2000 characters)"}, status=400)
-        if not entry_fqid and not parent_fqid:
-            return JsonResponse({"error": "entry or parent is required"}, status=400)
-        
-        if content_type not in [Comment.TEXT_PLAIN, Comment.TEXT_MARKDOWN]:
-            return JsonResponse({"error": "contentType must be 'text/plain' or 'text/markdown'"}, status=400)
-        
-        # Get authenticated author
-        author = get_authenticated_author(request)
-        if not author:
-            return JsonResponse({"error": "Authentication required"}, status=401)
-        
-        parent_comment = None
-        if parent_fqid:
-            if not isinstance(parent_fqid, str) or len(parent_fqid) > 500:
-                return JsonResponse({"error": "Invalid parent comment ID"}, status=400)
-            parent_comment = Comment.objects.filter(id=parent_fqid).first()
-            if not parent_comment:
-                return JsonResponse({"error": "Parent comment not found"}, status=404)
-            entry_fqid = parent_comment.entry_fqid
-            entry = parent_comment.entry_local
-        
-        # Find the entry (when not replying to a comment)
-        if not parent_comment:
-            entry = None
-        if not entry and entry_fqid:
-            entry = _resolve_entry_from_fqid(entry_fqid, request)
-            if is_local_url(entry_fqid, request) and not entry:
-                return JsonResponse({"error": "Entry not found"}, status=404)
-        
-        # Check visibility rules
-        if entry:
-            if entry.visibility == "DELETED":
-                return JsonResponse({"error": "Entry not found"}, status=404)
-            
-            # Visibility rules for commenting:
-            # - PUBLIC → anyone can comment
-            # - UNLISTED → anyone with link can comment (if they have FQID, they can comment)
-            # - FRIENDS → only friends can comment
-            if entry.visibility == "FRIENDS":
-                if entry.author.id != author.id and not are_friends(
-                    entry.author.fqid or get_author_fqid(entry.author, request),
-                    author.fqid or get_author_fqid(author, request)
-                ):
-                    return JsonResponse({"error": "Forbidden"}, status=403)
-        else:
-            # Remote entry - we can't check visibility locally
-            # Allow the comment and let the remote node validate
-            pass
-        
-        # Prevent duplicate comments (e.g. from double-submit)
-        recent = Comment.objects.filter(
-            author_id=author.id,
-            comment=comment_text,
-            entry_fqid=entry_fqid,
-            parent_id=(parent_comment.id if parent_comment else None),
-            published__gte=timezone.now() - timezone.timedelta(seconds=5)
-        ).first()
-        if recent:
-            return JsonResponse(serialize_comment(recent, request), status=200)
-
-        # Generate comment FQID in the proper format: host/api/authors/{author}/commented/{uuid}
-        # This follows the spec pattern where comments are created via /api/authors/{author}/commented endpoint
-        import uuid as uuid_lib
-        comment_uuid = str(uuid_lib.uuid4())
-        
-        if entry and entry.author:
-            # Local entry - use entry author's host
-            if entry.author.host:
-                base = entry.author.host.rstrip("/") + "/"
-            else:
-                base = get_base_url(request) + "/"
-            comment_fqid = f"{base}authors/{entry.author.id}/commented/{comment_uuid}"
-        else:
-            # Remote entry - use this node's base URL
-            # (We still generate a FQID, but this node isn't authoritative for this comment)
-            base_url = get_base_url(request)
-            comment_fqid = f"{base_url}/api/authors/{author.id}/commented/{comment_uuid}"
-        
-        # Create comment
-        comment = Comment.objects.create(
-            id=comment_fqid,
-            author_id=author.id,
-            author_fqid=get_author_fqid(author, request),
-            entry_fqid=entry_fqid,
-            entry_fqid_ref=entry if entry and entry.fqid else None,
-            entry_local=entry if entry else None,
-            parent=parent_comment,
-            comment=comment_text,
-            contentType=content_type,
-            published=timezone.now()
-        )
-        
-        # Serialize comment for forwarding
-        comment_obj = serialize_comment(comment, request)
-        
-        # Forward to entry author's inbox if entry is local
-        if entry:
-            entry_author_fqid = get_author_fqid(entry.author, request)
-            if entry.author.id != author.id:  # Don't forward to self
-                if is_local_url(entry_author_fqid, request):
-                    # Local author - add to inbox directly
-                    handle_inbox_comment(entry.author, comment_obj, request)
-                else:
-                    # Remote author - forward via HTTP
-                    forward_to_inbox(comment_obj, entry_author_fqid, request)
-        else:
-            # Remote entry - forward to remote node
-            # Extract author FQID from entry FQID or make request
-            # For now, we'll need the entry author info
-            pass
-        
-        return JsonResponse(comment_obj, status=201)
-    
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "Invalid JSON"}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
-
-
 def handle_inbox_comment(author, comment_obj, request):
     """Handle incoming comment in inbox"""
-    comment_id = comment_obj.get("id")
+    comment_fqid = comment_obj.get("id")
     entry_fqid = comment_obj.get("entry")
+    author_obj = comment_obj.get("author", {})
+    comment_author_fqid = author_obj.get("id")
+
+    if not comment_fqid or not entry_fqid:
+        logger.warning("handle_inbox_comment: missing id or entry field")
+        return
+
+    if not comment_author_fqid:
+        logger.warning("handle_inbox_comment: missing author id")
+        return
     
-    # Check if comment already exists (prevent duplicates)
-    if Comment.objects.filter(id=comment_id).exists():
-        return  # Already processed
+    # prevent duplicates
+    if Comment.objects.filter(fqid=comment_fqid).exists():
+        return
     
-    # Validate entry exists
-    entry = None
     entry = _resolve_entry_from_fqid(entry_fqid, request)
-    
     if not entry or entry.visibility == "DELETED":
         return
 
-    author_obj = comment_obj.get("author", {})
-    # Friends-only: only accept comments from friends of entry author
+    # friends-only: only accept comments from friends of entry author
     if entry.visibility == "FRIENDS":
-        comment_author_fqid = author_obj.get("id") if isinstance(author_obj, dict) else None
-        if not comment_author_fqid:
-            return
         entry_author_fqid = entry.author.fqid or get_author_fqid(entry.author, request)
         if not are_friends(entry_author_fqid, comment_author_fqid):
             return
-    
-    # Parse published timestamp
+
+    comment_author = Author.objects.filter(fqid=comment_author_fqid).first()
+    if not comment_author:
+        # store remote author as local copy
+        comment_author, _ = Author.objects.get_or_create(
+            fqid=comment_author_fqid,
+            defaults={
+                "username": author_obj.get("displayName") or f"remote-{comment_author_fqid.split('/')[-1][:8]}",
+                "display_name": author_obj.get("displayName"),
+                "host": author_obj.get("host"),
+                "profile_image": author_obj.get("profileImage"),
+                "web": author_obj.get("web"),
+                "github": author_obj.get("github"),
+                "is_local": False,
+                "is_approved": True,
+            }
+        )
+
+    # parse published timestamp
     published_str = comment_obj.get("published")
     try:
-        if published_str.endswith('Z'):
+        if published_str and published_str.endswith('Z'):
             published_str = published_str.replace('Z', '+00:00')
-        published_dt = datetime.fromisoformat(published_str)
+        published_dt = datetime.fromisoformat(published_str) if published_str else timezone.now()
         if published_dt.tzinfo is None:
             published_dt = timezone.make_aware(published_dt)
     except (ValueError, AttributeError):
         published_dt = timezone.now()
-    
-    parent = None
-    parent_fqid = comment_obj.get("parent") or comment_obj.get("inReplyTo")
-    if parent_fqid:
-        parent = Comment.objects.filter(id=parent_fqid).first()
-    
+
     Comment.objects.create(
-        id=comment_id,
-        author_fqid=author_obj.get("id"),
-        author_object=author_obj,
-        entry_fqid=entry_fqid,
-        entry_fqid_ref=entry if entry and entry.fqid else None,
-        entry_local=entry if entry else None,
-        parent=parent,
-        comment=comment_obj.get("comment"),
-        contentType=comment_obj.get("contentType", "text/plain"),
-        published=published_dt
+        fqid=comment_fqid,
+        author=comment_author,
+        entry=entry,
+        comment=comment_obj.get("comment", ""),
+        contentType=comment_obj.get("contentType", Comment.TEXT_PLAIN),
+        published=published_dt,
     )
 
-def _inbox_entry_authors_match(entry, author_fqid):
-    """Ensure inbox payload author matches stored entry (prevent spoofed updates/deletes)."""
-    ef = (entry.author.fqid or "").rstrip("/")
-    af = (author_fqid or "").rstrip("/")
-    return bool(ef) and bool(af) and ef == af
-
-
-def _published_dt_from_inbox(entry_obj):
-    published_str = entry_obj.get("published", "")
-    try:
-        if published_str and published_str.endswith("Z"):
-            published_str = published_str.replace("Z", "+00:00")
-        published_dt = datetime.fromisoformat(published_str) if published_str else timezone.now()
-        if published_dt.tzinfo is None:
-            published_dt = timezone.make_aware(published_dt)
-        return published_dt
-    except (ValueError, AttributeError):
-        return timezone.now()
-
-
-def _update_existing_entry_from_inbox(entry, entry_obj, entry_fqid):
-    """Apply remote entry payload to an existing local copy (edit / re-sync)."""
-    from django.core.files.base import ContentFile
-    from .models import EntryImage
-
-    content = entry_obj.get("content", "")
-    content_type = entry_obj.get("contentType", "text/plain")
-    visibility = entry_obj.get("visibility", "PUBLIC")
-    published_dt = _published_dt_from_inbox(entry_obj)
-
-    entry.title = entry_obj.get("title", "")
-    entry.description = entry_obj.get("description", "")
-    entry.content_type = content_type
-    entry.visibility = visibility
-    entry.published = published_dt
-    if content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and content:
-        entry.content = ""
-        try:
-            raw = base64.b64decode(content)
-            ext = "png" if "png" in content_type else "jpg"
-            fname = f"inbox_{entry_fqid.split('/')[-1]}.{ext}"
-            image_file = ContentFile(raw, name=fname)
-            entry.image_upload.save(fname, image_file, save=False)
-        except Exception:
-            pass
-    else:
-        entry.content = content or ""
-        # No longer an image-primary post: clear primary image if switching type
-        if entry.image_upload:
-            entry.image_upload.delete(save=False)
-            entry.image_upload = None
-
-    entry.save()
-
-    extra_images = entry_obj.get("images", [])
-    if not isinstance(extra_images, list):
-        extra_images = []
-    entry.entry_images.all().delete()
-    for idx, img_obj in enumerate(extra_images):
-        if not isinstance(img_obj, dict):
-            continue
-        img_content = img_obj.get("content", "")
-        img_ct = img_obj.get("contentType", "")
-        if not img_content or "base64" not in img_ct:
-            continue
-        try:
-            raw = base64.b64decode(img_content)
-            ext = "png" if "png" in img_ct else "jpg"
-            cf = ContentFile(raw, name=f"inbox_{entry_fqid.split('/')[-1]}_ex{idx}.{ext}")
-            EntryImage.objects.create(entry=entry, image=cf, order=idx)
-        except Exception:
-            pass
-
-
-def handle_inbox_entry(recipient_author, entry_obj):
+def handle_inbox_entry(recipient_author, entry_obj, request):
     """
     Store or update an incoming entry pushed from a remote node.
     recipient_author: the local author whose inbox received it (a follower of the post author).
@@ -867,147 +554,123 @@ def handle_inbox_entry(recipient_author, entry_obj):
     """
     entry_fqid = entry_obj.get("id")
     if not entry_fqid:
+        logger.warning("handle_inbox_entry: missing id field")
         return
 
-    author_obj = entry_obj.get("author")
-    if not isinstance(author_obj, dict):
+    # get or create the entry author as local copy
+    author_obj = entry_obj.get("author", {})
+    entry_author_fqid = author_obj.get("id")#.strip().rstrip("/")
+    if not entry_author_fqid:
+        logger.warning("handle_inbox_entry: missing author id")
         return
-    author_fqid = author_obj.get("id")
-    if not author_fqid:
-        return
+
+    entry_author = Author.objects.filter(fqid=entry_author_fqid).first()
+    if not entry_author:
+        entry_author, _ = Author.objects.get_or_create(
+            fqid=entry_author_fqid,
+            defaults={
+                "username": author_obj.get("displayName") or f"remote-{entry_author_fqid.split('/')[-1][:8]}",
+                "display_name": author_obj.get("displayName"),
+                "host": author_obj.get("host"),
+                "profile_image": author_obj.get("profileImage"),
+                "web": author_obj.get("web"),
+                "github": author_obj.get("github"),
+                "is_local": False,
+                "is_approved": True,
+            }
+        )
+
+    # parse published timestamp
+    published_str = entry_obj.get("published")
+    try:
+        if published_str and published_str.endswith('Z'):
+            published_str = published_str.replace('Z', '+00:00')
+        published_dt = datetime.fromisoformat(published_str) if published_str else timezone.now()
+        if published_dt.tzinfo is None:
+            published_dt = timezone.make_aware(published_dt)
+    except (ValueError, AttributeError):
+        published_dt = timezone.now()
 
     visibility = entry_obj.get("visibility", "PUBLIC")
+    if visibility not in [v[0] for v in Entry.VISIBILITY_CHOICES]:
+        visibility = "PUBLIC"
 
-    if visibility == "DELETED":
-        existing = Entry.objects.filter(fqid=entry_fqid).first()
-        if not existing or not _inbox_entry_authors_match(existing, author_fqid):
-            return
-        existing.visibility = "DELETED"
-        existing.save(update_fields=["visibility"])
-        return
+    content_type = entry_obj.get("contentType", Entry.TEXT_PLAIN)
+    if content_type not in [c[0] for c in Entry.CONTENT_TYPES]:
+        content_type = Entry.TEXT_PLAIN
 
+    # check if entry already exists - update if so (handles edits and deletes)
     existing = Entry.objects.filter(fqid=entry_fqid).first()
     if existing:
-        if not _inbox_entry_authors_match(existing, author_fqid):
-            return
-        _update_existing_entry_from_inbox(existing, entry_obj, entry_fqid)
-        return
-
-    def _host_from_fqid(fqid):
-        if "/authors/" in fqid:
-            return fqid.rsplit("/authors/", 1)[0] + "/"
-        return author_obj.get("host") or ""
-
-    remote_author, _ = Author.objects.get_or_create(
-        fqid=author_fqid,
-        defaults={
-            "username": author_obj.get("username") or author_obj.get("displayName") or f"remote-{author_fqid.split('/')[-1][:8]}",
-            "display_name": author_obj.get("displayName"),
-            "host": author_obj.get("host") or _host_from_fqid(author_fqid),
-            "profile_image": author_obj.get("profileImage"),
-            "web": author_obj.get("web"),
-            "github": author_obj.get("github"),
-            "is_local": False
-        },
-    )
-
-    content = entry_obj.get("content", "")
-    content_type = entry_obj.get("contentType", "text/plain")
-    visibility = entry_obj.get("visibility", "PUBLIC")
-    published_dt = _published_dt_from_inbox(entry_obj)
-
-    image_file = None
-    if content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and content:
-        try:
-            raw = base64.b64decode(content)
-            ext = "png" if "png" in content_type else "jpg"
-            from django.core.files.base import ContentFile
-            image_file = ContentFile(raw, name=f"inbox_{entry_fqid.split('/')[-1]}.{ext}")
-        except Exception:
-            pass
-
-    extra_images = entry_obj.get("images", [])
-    if not isinstance(extra_images, list):
-        extra_images = []
-
-    entry = Entry(
-        uuid=uuid.uuid4(),
-        fqid=entry_fqid,
-        author=remote_author,
-        title=entry_obj.get("title", ""),
-        description=entry_obj.get("description", ""),
-        content=content if content_type not in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) else "",
-        content_type=content_type,
-        visibility=visibility,
-        published=published_dt,
-    )
-    if image_file:
-        entry.image_upload = image_file
-    entry.save()
-
-    # Store additional images (EntryImage)
-    from .models import EntryImage
-    for idx, img_obj in enumerate(extra_images):
-        if not isinstance(img_obj, dict):
-            continue
-        img_content = img_obj.get("content", "")
-        img_ct = img_obj.get("contentType", "")
-        if not img_content or "base64" not in img_ct:
-            continue
-        try:
-            raw = base64.b64decode(img_content)
-            ext = "png" if "png" in img_ct else "jpg"
-            from django.core.files.base import ContentFile
-            cf = ContentFile(raw, name=f"inbox_{entry_fqid.split('/')[-1]}_ex{idx}.{ext}")
-            EntryImage.objects.create(entry=entry, image=cf, order=idx)
-        except Exception:
-            pass
-
+        existing.title = entry_obj.get("title", existing.title)
+        existing.description = entry_obj.get("description", existing.description)
+        existing.content = entry_obj.get("content", existing.content)
+        existing.content_type = content_type
+        existing.visibility = visibility
+        existing.published = published_dt
+        existing.save()
+        logger.debug(f"Updated existing entry {entry_fqid}")
+    else:
+        Entry.objects.create(
+            fqid=entry_fqid,
+            author=entry_author,
+            title=entry_obj.get("title", ""),
+            description=entry_obj.get("description", ""),
+            content=entry_obj.get("content", ""),
+            content_type=content_type,
+            visibility=visibility,
+            published=published_dt,
+        )
+        logger.debug(f"Created new entry {entry_fqid}")
 
 def handle_inbox_follow(author, follow_obj, request):
     """Handle incoming follow request in inbox"""
 
-    follower_obj = follow_obj.get("actor", {}) # "actor" field contains the follower's author object
-    if isinstance(follower_obj, dict):
-        follower_fqid = follower_obj.get("id")
-    elif isinstance(follower_obj, str):
-        follower_fqid = follower_obj.strip()
-    else:
-        follower_fqid = None
-    followee_fqid = get_author_fqid(author, request)
+    follower_obj = follow_obj.get("actor")
+    followee_obj = follow_obj.get("object")
 
-    if not follower_fqid or not followee_fqid:
-        # malformed request
+    if not isinstance(follower_obj, dict) or not isinstance(follower_obj, dict):
+        logger.warning("handle_inbox_follow: missing actor or object field")
         return
 
-    # check if already following
-    already_following = Follow.objects.filter(
-        follower_fqid = follower_fqid,
-        followee_fqid = followee_fqid
-    ).exists()
+    follower_fqid = follower_obj.get("id")
+    followee_fqid = followee_obj.get("id")
 
-    if not already_following:
+    if not follower_fqid or not followee_fqid:
+        logger.warning("handle_inbox_follow: missing actor or object id")
+        return
+    
+    if author.fqid != followee_fqid:
+        logger.warning(f"handle_inbox_follow: object {followee_fqid} does not match author {author.fqid}")
+        return
+    
+    follower_author, _ = Author.objects.get_or_create(
+        fqid=follower_fqid,
+        defaults={
+            "username": follower_obj.get("displayName") or f"remote-{follower_obj.split('/')[-1][:8]}",
+            "display_name": follower_obj.get("displayName"),
+            "host": follower_obj.get("host"),
+            "profile_image": follower_obj.get("profileImage"),
+            "web": follower_obj.get("web"),
+            "github": follower_obj.get("github"),
+            "is_local": False,
+            "is_approved": True,
+        }
+    )
 
-        # Create stub Author for remote follower if they don't exist yet
-        if isinstance(follower_obj, dict):
-            parsed = urlparse(follower_fqid)
-            host = follower_obj.get("host") or f"{parsed.scheme}://{parsed.netloc}/api/"
-            remote_author, created = Author.objects.get_or_create(
-                fqid=follower_fqid,
-                defaults={
-                    "username": follower_obj.get("displayName") or f"remote-{follower_fqid.split('/')[-1][:8]}",
-                    "display_name": follower_obj.get("displayName"),
-                    "host": host,
-                    "profile_image": follower_obj.get("profileImage"),
-                    "web": follower_obj.get("web"),
-                    "github": follower_obj.get("github"),
-                    "is_local": False
-                }
-            )
-            FollowRequest.objects.get_or_create(
-                requester = remote_author,
-                target = author
-            )
+    if FollowRequest.objects.filter(requester=follower_author, target=author).exists():
+        logger.debug(f"handle_inbox_follow: follow request already exists from {follower_author} to {followee_obj}")
+        return
+    
+    if Follow.objects.filter(follower_fqid=follower_fqid, followee_fqid=followee_fqid).exists():
+        logger.debug(f"handle_inbox_follow: {follower_fqid} already follows {followee_fqid}")
+        return
+    
+    FollowRequest.objects.create(
+        requester=follower_author,
+        target=author,
+    )
+    logger.debug(f"Created follow request from {follower_fqid} to {followee_fqid}")
 
 @swagger_auto_schema(
     method='post',
@@ -1073,105 +736,126 @@ def handle_inbox_follow(author, follow_obj, request):
 def create_like(request, author_serial):
     """
     POST /api/authors/{AUTHOR_SERIAL}/like - Create a like on an entry or comment.
-    DELETE /api/authors/{AUTHOR_SERIAL}/like - Remove your like. Body: {"object": "<entry or comment FQID>"}.
+    DELETE /api/authors/{AUTHOR_SERIAL}/like - Remove a like. Body: {"object": "<entry or comment FQID>"}
     """
-    try:
-        author = get_authenticated_author(request)
-        if not author or str(author.id) != str(author_serial):
-            return JsonResponse({"error": "Unauthorized"}, status=401)
-        data = request.data if hasattr(request, 'data') else (json.loads(request.body) if request.body else {})
-        if not isinstance(data, dict):
-            data = dict(data) if data else {}
-        object_fqid = (data.get("object") or "").strip() if isinstance(data.get("object"), str) else data.get("object")
-        object_fqid = str(object_fqid).strip() if object_fqid else None
-        if not object_fqid or len(object_fqid) > 500:
-            return JsonResponse({"error": "object is required (valid entry or comment FQID)"}, status=400)
-        author_fqid = get_author_fqid(author, request)
-        existing = Like.objects.filter(object=object_fqid).filter(
-            Q(author_id=author.id) | Q(author_fqid=author_fqid)
+    requesting_author = get_authenticated_author(request)
+    
+    if not requesting_author:
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+
+    author = get_object_or_404(Author, id=author_serial)
+    if requesting_author != author:
+        return JsonResponse({"error": "Forbidden"}, status=403)
+
+    data = request.data
+    if not isinstance(data, dict):
+        return JsonResponse({"error": "Invalid request body"}, status=400)
+
+    object_fqid = (data.get("object") or "").strip()
+    if not object_fqid:
+        return JsonResponse({"error": "object field is required"}, status=400)
+
+    if request.method == "DELETE":
+        like = Like.objects.filter(
+            author=requesting_author,
+            object_fqid=object_fqid
         ).first()
-        if request.method == "DELETE":
-            if existing:
-                _delete_like_and_fanout_unlike(existing, request)
-                return JsonResponse({"message": "Like removed"}, status=200)
-            return JsonResponse({"message": "Like not found"}, status=200)
+        if not like:
+            return JsonResponse({"error": "Like not found"}, status=404)
+        like.delete()
+        return JsonResponse({"message": "Like removed"}, status=200)
+
+    if request.method == "POST":
+        existing = Like.objects.filter(
+            author=requesting_author,
+            object_fqid=object_fqid
+        ).first()
         if existing:
             return JsonResponse(serialize_like(existing, request), status=200)
-        base_url = get_base_url(request)
-        like_uuid = str(uuid.uuid4())
-        like_id = f"{base_url}/api/authors/{author.id}/liked/{like_uuid}"
-        author_obj = serialize_author(author, request)
-        like_obj = {
-            "type": "like",
-            "author": author_obj,
-            "published": timezone.now().isoformat(),
-            "id": like_id,
-            "object": object_fqid
-        }
-        comment = Comment.objects.filter(id=object_fqid).first()
-        entry = None
-        target_author_fqids = set()
-        if comment:
-            target_author = Author.objects.filter(id=comment.author_id).first() if comment.author_id else None
-            if not target_author and comment.author_fqid:
-                aid = _extract_uuid_from_fqid(comment.author_fqid, {"authors"})
-                if aid:
-                    target_author = Author.objects.filter(id=aid).first()
-            if target_author:
-                target_author_fqids.add(get_author_fqid(target_author, request))
-            elif comment.author_fqid:
-                target_author_fqids.add(comment.author_fqid)
-            else:
-                return JsonResponse({"error": "Comment author not found"}, status=404)
 
-            if comment.entry_local and comment.entry_local.author:
-                target_author_fqids.add(get_author_fqid(comment.entry_local.author, request))
+        # validate the object exists and requester can access it
+        comment = Comment.objects.filter(fqid=object_fqid).first()
+        entry = None
+
+        if comment:
+            entry = comment.entry
+            if entry.visibility == "DELETED":
+                return JsonResponse({"error": "Object not found"}, status=404)
+            if entry.visibility == "FRIENDS":
+                entry_author_fqid = get_author_fqid(entry.author, request)
+                requester_fqid = get_author_fqid(requesting_author, request)
+                if requesting_author != entry.author and not are_friends(entry_author_fqid, requester_fqid):
+                    return JsonResponse({"error": "Forbidden"}, status=403)
+            target_author = comment.author
+
         else:
             entry = _resolve_entry_from_fqid(object_fqid, request)
-            if entry:
-                # only allow likes on entries the requester can access
-                if entry.visibility == "DELETED":
-                    return JsonResponse({"error": "Object not found"}, status=404)
-                if entry.visibility == "FRIENDS":
-                    entry_author_fqid = entry.author.fqid or get_author_fqid(entry.author, request)
-                    requester_fqid = author.fqid or get_author_fqid(author, request)
-                    if entry.author.id != author.id and not are_friends(entry_author_fqid, requester_fqid):
-                        return JsonResponse({"error": "Forbidden"}, status=403)
-                target_author_fqids.add(get_author_fqid(entry.author, request))
-            else:
+            if not entry:
                 return JsonResponse({"error": "Object not found"}, status=404)
+            if entry.visibility == "DELETED":
+                return JsonResponse({"error": "Object not found"}, status=404)
+            if entry.visibility == "FRIENDS":
+                entry_author_fqid = get_author_fqid(entry.author, request)
+                requester_fqid = get_author_fqid(requesting_author, request)
+                if requesting_author != entry.author and not are_friends(entry_author_fqid, requester_fqid):
+                    return JsonResponse({"error": "Forbidden"}, status=403)
+            target_author = entry.author
 
-        # Persist locally first for fail-safe behavior even if federation delivery fails.
-        created_like = Like.objects.create(
-            id=like_id,
-            author_id=author.id,
-            author_fqid=author_fqid,
-            author_object=author_obj,
-            object=object_fqid,
-            object_entry_ref=entry,
-            object_comment_ref=comment,
+        like = Like.objects.create(
+            author=requesting_author,
+            object_fqid=object_fqid,
             published=timezone.now(),
         )
 
-        recipients = _collect_like_recipient_fqids(target_author_fqids)
-        _fanout_like_to_recipients(like_obj, recipients, request)
-        return JsonResponse(serialize_like(created_like, request), status=201)
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "Invalid JSON"}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+        like_payload = serialize_like(like, request)
+        like_payload["type"] = "like"
+
+        if target_author != requesting_author:
+            if target_author.is_local:
+                handle_inbox_like(target_author, like_payload, request)
+            else:
+                parsed = urlparse(target_author.fqid)
+                node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+                inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
+                post_to_remote_inbox(node, inbox_url, like_payload)
+
+        return JsonResponse(serialize_like(like, request), status=201)
+
 
 
 def handle_inbox_like(author, like_obj, request):
     """Handle incoming like in inbox. object can be entry FQID or comment FQID."""
-    like_id = like_obj.get("id")
+    like_fqid = like_obj.get("id")
     object_fqid = like_obj.get("object")
-    if not like_id or not object_fqid:
+
+    if not like_fqid or not object_fqid:
+        logger.warning("handle_inbox_like: missing id or object field")
         return
-    if Like.objects.filter(id=like_id).exists():
+    
+    if Like.objects.filter(fqid=like_fqid).exists():
         return
+
     author_obj = like_obj.get("author", {})
-    author_fqid = author_obj.get("id") if isinstance(author_obj, dict) else None
+    liker_fqid = author_obj.get("id") if isinstance(author_obj, dict) else None
+
+    if not liker_fqid:
+        logger.warning("handle_inbox_like: missing author id")
+        return
+    
+    liker, _ = Author.objects.get_or_create(
+        fqid=liker_fqid,
+        defaults={
+            "username": author_obj.get("displayName") or f"remote-{liker_fqid.split('/')[-1][:8]}",
+            "display_name": author_obj.get("displayName"),
+            "host": author_obj.get("host"),
+            "profile_image": author_obj.get("profileImage"),
+            "web": author_obj.get("web"),
+            "github": author_obj.get("github"),
+            "is_local": False,
+            "is_approved": True,
+        }
+    )
+
     published_str = like_obj.get("published")
     try:
         if published_str and published_str.endswith('Z'):
@@ -1181,18 +865,16 @@ def handle_inbox_like(author, like_obj, request):
             published_dt = timezone.make_aware(published_dt)
     except (ValueError, AttributeError):
         published_dt = timezone.now()
-    local_author_id = Author.objects.filter(fqid=author_fqid).values_list('id', flat=True).first() if author_fqid else None
-    local_entry = Entry.objects.filter(fqid=object_fqid).first() if object_fqid else None
-    local_comment = Comment.objects.filter(id=object_fqid).first() if object_fqid else None
+
+    if Like.objects.filter(author=liker, object_fqid=object_fqid).exists():
+        logger.debug(f"handle_inbox_like: duplicate like from {liker_fqid} on {object_fqid}")
+        return
+
     Like.objects.create(
-        id=like_id,
-        author_id=local_author_id,
-        author_fqid=author_fqid,
-        author_object=author_obj if isinstance(author_obj, dict) else None,
-        object=object_fqid,
-        object_entry_ref=local_entry,
-        object_comment_ref=local_comment,
-        published=published_dt
+        fqid=like_fqid,
+        author=liker,
+        object_fqid=object_fqid,
+        published=published_dt,
     )
 
 
@@ -1267,291 +949,38 @@ def inbox(request, author_serial):
     Receive items in author's inbox (comments, entries, etc.)
     For remote node-to-node communication, requires Basic Auth.
     """
-    # Check for remote node authentication (for node-to-node communication)
-    is_remote_node = get_authenticated_node(request)
+    requesting_node = get_authenticated_node(request)    
+    if not requesting_node:
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+
+    author = get_object_or_404(Author, id=author_serial)
+
+    data = request.data
+    if not isinstance(data, dict):
+        return JsonResponse({"error": "Invalid request body"}, status=400)
+
+    item_type = data.get("type")
+    if not item_type:
+        return JsonResponse({"error": "Missing type field"}, status=400)
     
-    # If request is from a remote node (has Basic Auth), verify it.
-    # Otherwise require local authenticated author ownership for this inbox.
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Basic "):
-        if not is_remote_node:
-            return JsonResponse({"error": "Unauthorized"}, status=401)
+    if item_type == "entry":
+        handle_inbox_entry(author, data, request)
+        return JsonResponse({"message": "Entry received"}, status=200)
+
+    elif item_type == "follow":
+        handle_inbox_follow(author, data, request)
+        return JsonResponse({"message": "Follow request received"}, status=200)
+
+    elif item_type == "like" or item_type == "Like":
+        handle_inbox_like(author, data, request)
+        return JsonResponse({"message": "Like received"}, status=200)
+
+    elif item_type == "comment":
+        handle_inbox_comment(author, data, request)
+        return JsonResponse({"message": "Comment received"}, status=200)
+    
     else:
-        local_author = get_authenticated_author(request)
-        if not local_author or str(local_author.id) != str(author_serial):
-            return JsonResponse({"error": "Unauthorized"}, status=401)
-    
-    try:
-        data = request.data if hasattr(request, 'data') else json.loads(request.body)
-        if not isinstance(data, dict):
-            data = dict(data) if data else {}
-        item_type = data.get("type")
-        
-        # Get author
-        try:
-            author = Author.objects.get(id=author_serial)
-        except Author.DoesNotExist:
-            return JsonResponse({"error": "Author not found"}, status=404)
-        
-        if item_type == "comment":
-            handle_inbox_comment(author, data, request)
-            return JsonResponse({"message": "Comment received"}, status=200)
-        elif item_type == "like":
-            handle_inbox_like(author, data, request)
-            return JsonResponse({"message": "Like received"}, status=200)
-        elif item_type == "unlike":
-            handle_inbox_unlike(author, data, request)
-            return JsonResponse({"message": "Unlike received"}, status=200)
-        elif item_type == "entry":
-            handle_inbox_entry(author, data)
-            return JsonResponse({"message": "Entry received"}, status=200)
-        elif item_type == "follow":
-            handle_inbox_follow(author, data, request)
-            return JsonResponse({"message": "Follow request received"}, status=200)
-        else:
-            return JsonResponse({"error": f"Unknown type: {item_type}"}, status=400)
-    
-    except json.JSONDecodeError:
-        return JsonResponse({"error": "Invalid JSON"}, status=400)
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
-
-
-@swagger_auto_schema(
-    method='get',
-    operation_description=(
-        "List comments on an entry by author serial and entry UUID. Supports pagination and nested (threaded) format.\n\n"
-        "**Visibility:** PUBLIC/UNLISTED — anyone. FRIENDS — only entry author, their friends, or comment authors.\n\n"
-        "**Query params:** `page` (default 1), `size` (default 5), `nested=true` for threaded output without pagination.\n\n"
-        "**Nested response shape:** when `nested=true`, response includes `type`, `id`, `count`, `src` and omits `page_number` and `size`."
-    ),
-    manual_parameters=[
-        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
-        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
-        openapi.Parameter('nested', openapi.IN_QUERY, description="If 1/true/yes, return threaded comments (no pagination)", type=openapi.TYPE_STRING, required=False),
-    ],
-    responses={
-        200: openapi.Response(
-            'Paginated or nested comments list',
-            examples={"application/json": {
-                "type": "comments",
-                "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890/comments",
-                "page_number": 1,
-                "size": 5,
-                "count": 2,
-                "src": [
-                    {
-                        "type": "comment",
-                        "id": "http://testserver/api/authors/111/commented/abc-123",
-                        "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
-                        "comment": "Great post!",
-                        "contentType": "text/plain",
-                        "published": "2024-03-14T12:00:00.000Z",
-                        "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-                        "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
-                    }
-                ]
-            }}
-        ),
-        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}}),
-        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
-    }
-)
-@api_view(['GET'])
-def get_entry_comments(request, author_serial, entry_serial):
-    """
-    GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
-    For friends-only entries: only visible to entry author, friends, or comment authors.
-    """
-    try:
-        try:
-            entry = Entry.objects.get(author_id=author_serial, uuid=entry_serial)
-        except Entry.DoesNotExist:
-            return JsonResponse({"error": "Entry not found"}, status=404)
-        if entry.visibility == "DELETED":
-            return JsonResponse({"error": "Entry not found"}, status=404)
-        comments_qs = Comment.objects.filter(entry_local=entry).order_by('-published')
-        if entry.visibility == "FRIENDS":
-            if get_authenticated_node(request):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-            requester = get_requesting_author(request)
-            if not can_access_friends_only_comments(requester, entry, comments_qs, request):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-        nested = request.GET.get('nested', '').lower() in ('1', 'true', 'yes')
-        if nested:
-            comments_list = list(comments_qs[:500])
-            comments_data = [serialize_comment(c, request) for c in comments_list]
-            base_url = get_base_url(request)
-            return JsonResponse({
-                "type": "comments",
-                "id": f"{base_url}/api/authors/{author_serial}/entries/{entry_serial}/comments",
-                "count": len(comments_data),
-                "src": comments_data
-            })
-        page = int(request.GET.get('page', 1))
-        size = int(request.GET.get('size', 5))
-        paginator = Paginator(comments_qs, size)
-        page_obj = paginator.get_page(page)
-        comments_data = [serialize_comment(c, request) for c in page_obj]
-        base_url = get_base_url(request)
-        return JsonResponse({
-            "type": "comments",
-            "id": f"{base_url}/api/authors/{author_serial}/entries/{entry_serial}/comments",
-            "page_number": page,
-            "size": size,
-            "count": paginator.count,
-            "src": comments_data
-        })
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
-
-
-@swagger_auto_schema(
-    method='get',
-    operation_description=(
-        "List comments on an entry by its FQID. Use when you have the full entry URL (e.g. from a remote node or stream).\n\n"
-        "**Visibility:** Same as GET by author/entry — FRIENDS entries require you to be the author, a friend, or a comment author.\n\n"
-        "**FQID format:** URL-encoded, e.g. `http%3A%2F%2Fnode%2Fapi%2Fauthors%2F111%2Fentries%2Fuuid`"
-    ),
-    manual_parameters=[
-        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
-        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
-    ],
-    responses={
-        200: openapi.Response(
-            'Paginated comments list',
-            examples={"application/json": {
-                "type": "comments",
-                "id": "http://testserver/api/entries/{entry_fqid}/comments",
-                "page_number": 1,
-                "size": 5,
-                "count": 2,
-                "src": [
-                    {
-                        "type": "comment",
-                        "id": "http://testserver/api/authors/222/commented/abc-123",
-                        "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
-                        "comment": "Great post!",
-                        "contentType": "text/plain",
-                        "published": "2024-03-14T12:00:00.000Z",
-                        "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-                        "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
-                    }
-                ]
-            }}
-        ),
-        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}}),
-        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
-    }
-)
-@api_view(['GET'])
-def get_entry_comments_by_fqid(request, entry_fqid_encoded):
-    """
-    GET /api/entries/{ENTRY_FQID}/comments
-    For friends-only entries: only visible to entry author, friends, or comment authors.
-    """
-    try:
-        entry_fqid = unquote(entry_fqid_encoded)
-        entry = _resolve_entry_from_fqid(entry_fqid, request)
-        if not entry or entry.visibility == "DELETED":
-            return JsonResponse({"error": "Entry not found"}, status=404)
-        comments_qs = Comment.objects.filter(entry_fqid=entry_fqid).order_by('-published')
-        if entry.visibility == "FRIENDS":
-            if get_authenticated_node(request):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-            requester = get_requesting_author(request)
-            if not can_access_friends_only_comments(requester, entry, comments_qs, request):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-        page = int(request.GET.get('page', 1))
-        size = int(request.GET.get('size', 5))
-        paginator = Paginator(comments_qs, size)
-        page_obj = paginator.get_page(page)
-        comments_data = [serialize_comment(c, request) for c in page_obj]
-        base_url = get_base_url(request)
-        return JsonResponse({
-            "type": "comments",
-            "id": f"{base_url}/api/entries/{entry_fqid_encoded}/comments",
-            "page_number": page,
-            "size": size,
-            "count": paginator.count,
-            "src": comments_data
-        })
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
-
-
-@swagger_auto_schema(
-    method='get',
-    operation_description=(
-        "Fetch a single comment by its FQID. Respects entry visibility (FRIENDS: author, friends, or comment authors only)."
-    ),
-    responses={
-        200: openapi.Response(
-            'Comment object (includes nested likes when applicable)',
-            examples={"application/json": {
-                "type": "comment",
-                "id": "http://testserver/api/authors/222/commented/abc-123",
-                "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
-                "comment": "Nice post!",
-                "contentType": "text/plain",
-                "published": "2024-03-14T12:00:00.000Z",
-                "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-                "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/",
-                "likes": {"type": "likes", "id": "http://.../likes", "page_number": 1, "size": 50, "count": 0, "src": []}
-            }}
-        ),
-        404: openapi.Response('Comment or entry not found', examples={"application/json": {"error": "Comment not found"}}),
-        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}}),
-        400: openapi.Response('Invalid comment ID', examples={"application/json": {"error": "Invalid comment ID"}})
-    }
-)
-@swagger_auto_schema(
-    method='delete',
-    operation_description=(
-        "Delete a comment. Only the author of the entry (the post) may delete comments on it."
-    ),
-    responses={
-        200: openapi.Response('Comment deleted', examples={"application/json": {"message": "Comment deleted"}}),
-        401: openapi.Response('Authentication required', examples={"application/json": {"error": "Authentication required"}}),
-        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Only the post author can delete comments"}}),
-        404: openapi.Response('Comment not found', examples={"application/json": {"error": "Comment not found"}})
-    }
-)
-@api_view(['GET', 'DELETE'])
-def get_single_comment(request, author_serial, entry_serial, comment_fqid_encoded):
-    """GET /api/authors/.../entries/.../comments/{COMMENT_FQID}. DELETE: only entry author can delete."""
-    try:
-        try:
-            comment_fqid = unquote(comment_fqid_encoded or '')
-        except (UnicodeDecodeError, KeyError, TypeError):
-            return JsonResponse({"error": "Invalid comment ID"}, status=400)
-        try:
-            entry = Entry.objects.get(author_id=author_serial, uuid=entry_serial)
-        except Entry.DoesNotExist:
-            return JsonResponse({"error": "Entry not found"}, status=404)
-        if entry.visibility == "DELETED":
-            return JsonResponse({"error": "Entry not found"}, status=404)
-        comments_qs = Comment.objects.filter(entry_local=entry, id=comment_fqid)
-        comment = comments_qs.first()
-        if not comment:
-            return JsonResponse({"error": "Comment not found"}, status=404)
-        if entry.visibility == "FRIENDS":
-            if get_authenticated_node(request):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-            requester = get_requesting_author(request)
-            if not can_access_friends_only_comments(requester, entry, comments_qs, request):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-        if request.method == "DELETE":
-            requester = get_authenticated_author(request)
-            if not requester:
-                return JsonResponse({"error": "Authentication required"}, status=401)
-            if requester.id != entry.author.id:
-                return JsonResponse({"error": "Only the post author can delete comments"}, status=403)
-            comment.delete()
-            return JsonResponse({"message": "Comment deleted"}, status=200)
-        return JsonResponse(serialize_comment(comment, request))
-    except Exception as e:
-        return JsonResponse({"error": str(e)}, status=500)
+        return JsonResponse({"error": f"Unknown type: {item_type}"}, status=400)
 
 
 @swagger_auto_schema(
@@ -3412,7 +2841,6 @@ def author_entries(request, author_serial):
         else:
             entries = entries.filter(visibility="PUBLIC")
 
-
         try:
             page_number = int(request.GET.get("page", 1))
         except Exception:
@@ -3550,3 +2978,470 @@ def entry_as_image_by_fqid(request, entry_fqid):
         return JsonResponse({"error": "Unable to decode entry"}, status=404)
 
     return HttpResponse(image_data, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
+
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "List comments on an entry by author serial and entry UUID. Supports pagination and nested (threaded) format.\n\n"
+        "**Visibility:** PUBLIC/UNLISTED — anyone. FRIENDS — only entry author, their friends, or comment authors.\n\n"
+        "**Query params:** `page` (default 1), `size` (default 5), `nested=true` for threaded output without pagination.\n\n"
+        "**Nested response shape:** when `nested=true`, response includes `type`, `id`, `count`, `src` and omits `page_number` and `size`."
+    ),
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
+        openapi.Parameter('nested', openapi.IN_QUERY, description="If 1/true/yes, return threaded comments (no pagination)", type=openapi.TYPE_STRING, required=False),
+    ],
+    responses={
+        200: openapi.Response(
+            'Paginated or nested comments list',
+            examples={"application/json": {
+                "type": "comments",
+                "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890/comments",
+                "page_number": 1,
+                "size": 5,
+                "count": 2,
+                "src": [
+                    {
+                        "type": "comment",
+                        "id": "http://testserver/api/authors/111/commented/abc-123",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "comment": "Great post!",
+                        "contentType": "text/plain",
+                        "published": "2024-03-14T12:00:00.000Z",
+                        "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
+    }
+)
+@api_view(['GET'])
+def get_entry_comments(request, author_serial, entry_serial):
+    """
+    GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
+    For friends-only entries: only visible to entry author, friends, or comment authors.
+    """
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+
+    if not (requesting_author or requesting_node):
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+    
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
+
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+    
+    if entry.visibility == "FRIENDS":
+        if requesting_node:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author != author:
+            entry_author_fqid = get_author_fqid(author, request)
+            requester_fqid = get_author_fqid(requesting_author, request)
+            if not are_friends(entry_author_fqid, requester_fqid):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+            
+    if not entry.fqid:
+        return JsonResponse({"error": "Entry has no FQID"}, status=500)
+    
+    comments = Comment.objects.filter(entry=entry).order_by("-published")
+    
+    try:
+        page_number = int(request.GET.get("page", 1))
+    except (TypeError, ValueError):
+        page_number = 1
+
+    try:
+        page_size = int(request.GET.get("size", 5))
+    except (TypeError, ValueError):
+        page_size = 5
+
+    paginator = Paginator(comments, page_size)
+
+    try:
+        page_obj = paginator.page(page_number)
+    except PageNotAnInteger:
+        page_obj = paginator.page(1)
+    except EmptyPage:
+        page_obj = paginator.page(paginator.num_pages)
+
+    base_url = get_base_url(request)
+    entry_fqid = f"{base_url}/api/authors/{author.id}/entries/{entry.uuid}"
+    entry_web = f"{base_url}/authors/{author.id}/entries/{entry.uuid}"
+    
+    return JsonResponse({
+        "type": "comments",
+        "web": entry_web,
+        "id": f"{entry_fqid}/comments",
+        "page_number": page_obj.number,
+        "size": page_size,
+        "count": paginator.count,
+        "src": [serialize_comment(c, request) for c in page_obj.object_list],
+    })
+
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "List comments on an entry by its FQID. Use when you have the full entry URL (e.g. from a remote node or stream).\n\n"
+        "**Visibility:** Same as GET by author/entry — FRIENDS entries require you to be the author, a friend, or a comment author.\n\n"
+        "**FQID format:** URL-encoded, e.g. `http%3A%2F%2Fnode%2Fapi%2Fauthors%2F111%2Fentries%2Fuuid`"
+    ),
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
+    ],
+    responses={
+        200: openapi.Response(
+            'Paginated comments list',
+            examples={"application/json": {
+                "type": "comments",
+                "id": "http://testserver/api/entries/{entry_fqid}/comments",
+                "page_number": 1,
+                "size": 5,
+                "count": 2,
+                "src": [
+                    {
+                        "type": "comment",
+                        "id": "http://testserver/api/authors/222/commented/abc-123",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "comment": "Great post!",
+                        "contentType": "text/plain",
+                        "published": "2024-03-14T12:00:00.000Z",
+                        "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                        "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/"
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Entry not found', examples={"application/json": {"error": "Entry not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
+    }
+)
+@api_view(['GET'])
+def get_entry_comments_by_fqid(request, entry_fqid):
+    """
+    GET /api/entries/{ENTRY_FQID}/comments
+    For friends-only entries: only visible to entry author, friends, or comment authors.
+    """
+
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+
+    if not (requesting_author or requesting_node):
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+
+    fqid = unquote(str(entry_fqid or "")).strip().rstrip("/")
+    entry = _resolve_entry_from_fqid(fqid, request)
+
+    if not entry or entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    if entry.visibility == "FRIENDS":
+        if requesting_node:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author != entry.author:
+            entry_author_fqid = get_author_fqid(entry.author, request)
+            requester_fqid = get_author_fqid(requesting_author, request)
+            if not are_friends(entry_author_fqid, requester_fqid):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+
+    if not entry.fqid:
+        return JsonResponse({"error": "Entry has no FQID"}, status=500)
+
+    try:
+        page_number = int(request.GET.get("page", 1))
+    except (TypeError, ValueError):
+        page_number = 1
+
+    try:
+        page_size = int(request.GET.get("size", 5))
+    except (TypeError, ValueError):
+        page_size = 5
+
+    comments = Comment.objects.filter(entry=entry).order_by("-published")
+    paginator = Paginator(comments, page_size)
+
+    try:
+        page_obj = paginator.page(page_number)
+    except PageNotAnInteger:
+        page_obj = paginator.page(1)
+    except EmptyPage:
+        page_obj = paginator.page(paginator.num_pages)
+
+    base_url = get_base_url(request)
+    entry_web = f"{base_url}/authors/{entry.author.id}/entries/{entry.uuid}"
+    comment_id = f"{base_url}/api/authors/{entry.author.id}/entries/{entry.uuid}/comments"
+
+    return JsonResponse({
+        "type": "comments",
+        "web": entry_web,
+        "id": comment_id,
+        "page_number": page_obj.number,
+        "size": page_size,
+        "count": paginator.count,
+        "src": [serialize_comment(c, request) for c in page_obj.object_list],
+    })
+    
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "Fetch a single comment by its FQID. Respects entry visibility (FRIENDS: author, friends, or comment authors only)."
+    ),
+    responses={
+        200: openapi.Response(
+            'Comment object (includes nested likes when applicable)',
+            examples={"application/json": {
+                "type": "comment",
+                "id": "http://testserver/api/authors/222/commented/abc-123",
+                "author": {"type": "author", "id": "http://testserver/api/authors/222", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "comment": "Nice post!",
+                "contentType": "text/plain",
+                "published": "2024-03-14T12:00:00.000Z",
+                "entry": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/",
+                "likes": {"type": "likes", "id": "http://.../likes", "page_number": 1, "size": 50, "count": 0, "src": []}
+            }}
+        ),
+        404: openapi.Response('Comment or entry not found', examples={"application/json": {"error": "Comment not found"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}}),
+        400: openapi.Response('Invalid comment ID', examples={"application/json": {"error": "Invalid comment ID"}})
+    }
+)
+@api_view(['GET'])
+def get_single_comment(request, author_serial, entry_serial, comment_fqid):
+    """GET /api/authors/.../entries/.../comments/{COMMENT_FQID}."""
+
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+
+    if not (requesting_author or requesting_node):
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+
+    author = get_object_or_404(Author, id=author_serial)
+    entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
+
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Entry not found"}, status=404)
+
+    if entry.visibility == "FRIENDS":
+        if requesting_node:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author != author:
+            entry_author_fqid = get_author_fqid(author, request)
+            requester_fqid = get_author_fqid(requesting_author, request)
+            if not are_friends(entry_author_fqid, requester_fqid):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+
+    fqid = unquote(str(comment_fqid or "")).strip().rstrip("/")
+    comment = Comment.objects.filter(fqid=fqid).first()
+
+    if not comment:
+        return JsonResponse({"error": "Comment not found"}, status=404)
+
+    return JsonResponse(serialize_comment(comment, request))
+
+@swagger_auto_schema(
+    method='get',
+    operation_description=(
+        "List all comments made by an author across entries. For remote callers, only comments on PUBLIC or UNLISTED entries are included."
+    ),
+    manual_parameters=[
+        openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
+        openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
+    ],
+    responses={
+        200: openapi.Response(
+            'Paginated comments by author',
+            examples={"application/json": {
+                "type": "comments",
+                "id": "http://testserver/api/authors/111/commented",
+                "page_number": 1,
+                "size": 5,
+                "count": 3,
+                "src": [
+                    {
+                        "type": "comment",
+                        "id": "http://testserver/api/authors/111/commented/xyz-456",
+                        "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                        "comment": "Great post!",
+                        "contentType": "text/plain",
+                        "published": "2024-03-14T11:00:00.000Z",
+                        "entry": "http://testserver/api/authors/222/entries/uuid",
+                        "web": "http://testserver/entry/uuid/",
+                        "likes": {"type": "likes", "id": "http://testserver/api/authors/111/commented/xyz-456/likes", "page_number": 1, "size": 50, "count": 0, "src": []}
+                    }
+                ]
+            }}
+        ),
+        404: openapi.Response('Author not found', examples={"application/json": {"error": "Author not found"}})
+    }
+)
+@swagger_auto_schema(
+    method='post',
+    operation_description=(
+        "Create a comment on an entry or reply to another comment.\n\n"
+        "**Authentication:** Required. Use HTTP Basic Auth or session.\n\n"
+        "**Visibility rules:** PUBLIC/UNLISTED entries — anyone can comment. FRIENDS entries — only friends of the post author.\n\n"
+        "**Top-level comment:** Provide `entry` (entry FQID). **Reply:** Provide `parent` (parent comment FQID). `inReplyTo` is also accepted as an alias for `parent`.\n\n"
+        "**contentType:** Must be `text/plain` or `text/markdown`. Max 2000 characters."
+    ),
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        required=['type', 'comment'],
+        properties={
+            'type': openapi.Schema(type=openapi.TYPE_STRING, default='comment'),
+            'entry': openapi.Schema(type=openapi.TYPE_STRING, description='Entry FQID (for top-level)'),
+            'parent': openapi.Schema(type=openapi.TYPE_STRING, description='Parent comment FQID (for replies)'),
+            'inReplyTo': openapi.Schema(type=openapi.TYPE_STRING, description='Alias for parent comment FQID (for replies)'),
+            'comment': openapi.Schema(type=openapi.TYPE_STRING),
+            'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
+        },
+        example={
+            "type": "comment",
+            "entry": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+            "comment": "Great post! Really enjoyed reading this.",
+            "contentType": "text/plain"
+        }
+    ),
+    responses={
+        201: openapi.Response(
+            'Comment created and returned',
+            examples={"application/json": {
+                "type": "comment",
+                "id": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/commented/abc123",
+                "author": {"type": "author", "id": "http://testserver/api/authors/111", "host": "http://testserver/api/", "displayName": "Alice", "profileImage": "https://example.com/avatar.png", "web": "http://testserver/authors/alice"},
+                "comment": "Great post! Really enjoyed reading this.",
+                "contentType": "text/plain",
+                "published": "2024-03-14T12:00:00.000Z",
+                "entry": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "web": "http://testserver/entry/a1b2c3d4-e5f6-7890-abcd-ef1234567890/",
+                "likes": {"type": "likes", "id": "http://testserver/api/authors/97090680-8d71-44ee-b9ac-090f6286b45a/commented/abc123/likes", "page_number": 1, "size": 50, "count": 0, "src": []}
+            }}
+        ),
+        200: openapi.Response('Duplicate comment — returns existing comment (same author, text, entry within 5 seconds)'),
+        400: openapi.Response('Bad request', examples={"application/json": {"error": "comment is required"}}),
+        401: openapi.Response('Unauthorized', examples={"application/json": {"error": "Authentication required"}}),
+        403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}}),
+        404: openapi.Response('Not found', examples={"application/json": {"error": "Entry not found"}})
+    }
+)
+@csrf_exempt
+@api_view(['GET', 'POST'])
+def create_comment(request, author_serial):
+    """
+    POST /api/authors/{AUTHOR_SERIAL}/commented - Create a comment.
+    GET /api/authors/{AUTHOR_SERIAL}/commented - List comments by that author.
+    """
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+
+    if not (requesting_author or requesting_node):
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+
+    author = get_object_or_404(Author, id=author_serial)
+
+    if request.method == "GET":
+        comments = Comment.objects.filter(author=author).order_by("-published")
+
+        if requesting_node:
+            comments = comments.filter(entry__visibility__in=["PUBLIC", "UNLISTED"])
+
+        try:
+            page_number = int(request.GET.get("page", 1))
+        except (TypeError, ValueError):
+            page_number = 1
+
+        try:
+            page_size = int(request.GET.get("size", 5))
+        except (TypeError, ValueError):
+            page_size = 5
+
+        paginator = Paginator(comments, page_size)
+
+        try:
+            page_obj = paginator.page(page_number)
+        except PageNotAnInteger:
+            page_obj = paginator.page(1)
+        except EmptyPage:
+            page_obj = paginator.page(paginator.num_pages)
+
+        return JsonResponse({
+            "type": "comments",
+            "page_number": page_obj.number,
+            "size": page_size,
+            "count": paginator.count,
+            "src": [serialize_comment(c, request) for c in page_obj.object_list],
+        })
+    
+    elif request.method == "POST":
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if requesting_author != author:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+
+        data = request.data
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "Invalid request body"}, status=400)
+        
+        if data.get("type") != "comment":
+            return JsonResponse({"error": "Expected type 'comment'"}, status=400)
+
+        entry_fqid = (data.get("entry") or "").strip()
+        if not entry_fqid:
+            return JsonResponse({"error": "Missing entry field"}, status=400)
+        
+        comment_text = (data.get("comment") or "").strip()
+        if not comment_text:
+            return JsonResponse({"error": "Missing comment field"}, status=400)
+        if len(comment_text) > 2000:
+            return JsonResponse({"error": "Comment too long (max 2000 characters)"}, status=400)
+
+        content_type = data.get("contentType", Comment.TEXT_PLAIN)
+        valid_content_types = [c[0] for c in Comment.CONTENT_TYPES]
+        if content_type not in valid_content_types:
+            return JsonResponse({"error": f"Invalid contentType. Must be one of: {valid_content_types}"}, status=400)
+
+        entry = _resolve_entry_from_fqid(entry_fqid, request)
+        if not entry or entry.visibility == "DELETED":
+            return JsonResponse({"error": "Entry not found"}, status=404)
+
+        if entry.visibility == "FRIENDS":
+            author_fqid = get_author_fqid(author, request)
+            entry_author_fqid = get_author_fqid(entry.author, request)
+            if author != entry.author and not are_friends(author_fqid, entry_author_fqid):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+
+        recent = Comment.objects.filter(
+            author=author,
+            comment=comment_text,
+            entry=entry,
+            published__gte=timezone.now() - timezone.timedelta(seconds=5)
+        ).first()
+
+        if recent:
+            return JsonResponse(serialize_comment(recent, request), status=200)
+        
+        comment = Comment.objects.create(
+            author=author,
+            entry=entry,
+            comment=comment_text,
+            contentType=content_type,
+        )
+
+        if not comment.fqid:
+            logger.warning(f"Comment {comment.uuid} has no FQID - author host may not be set")
+
+        forward_comment_to_inbox(comment, entry, request)
+        
+        return JsonResponse(serialize_comment(comment, request), status=201)
