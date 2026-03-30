@@ -26,6 +26,7 @@ def serialize_author(author, request, **kwargs):
         "github": author.github or "",
         "profileImage": author.profile_image or "",
         "web": web,
+        "url": fqid
     }
 
 
