@@ -1,4 +1,4 @@
-import base64, threading, logging
+import base64, threading, logging, uuid
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
 from django.contrib.auth import login, authenticate, logout
@@ -11,9 +11,10 @@ from django.views.decorators.http import require_POST
 from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.core.paginator import Paginator
+from requests import request
 from .models import Entry, Author, EntryImage, Follow, FollowRequest, Like, Comment, Node
 from .forms import EntryForm, AuthorProfileForm, NodeForm
-from app.federation import try_push_entry_to_remote_followers, post_to_remote_inbox, get_node_for_host
+from app.federation import _normalize_host, try_push_entry_to_remote_followers, post_to_remote_inbox, get_node_for_host, get_remote_author
 from app.api_views import serialize_author, serialize_follow_request, _extract_author_id_from_fqid
 
 logger = logging.getLogger(__name__)
@@ -618,31 +619,104 @@ def node_edit_view(request, node_id):
 @login_required
 def admin_authors_view(request):
     """
-    Authenticated shared-author directory for all approved users.
-    Includes local + remote authors, with server-side search, host filter, pagination,
-    and follow-state metadata for quick follow/unfollow actions from the table.
+        Handles displaying the Find Friends UI, searching existing authors,
+        and fetching/following new remote authors via POST.
     """
+    current_author = getattr(request.user, "author", None)
+
+    # --- 1. HANDLE REMOTE AUTHOR ADDITION (POST) ---
+    if request.method == 'POST' and 'add_remote' in request.POST:
+        remote_fqid = request.POST.get('remote_fqid', '').strip()
+        
+        # Fetch the author from the remote node
+        author_data = get_remote_author(remote_fqid)
+        
+        if author_data and author_data.get('type') == 'author':
+            remote_id = str(author_data.get('id', remote_fqid))
+            
+            # Extract UUID if possible, or generate a deterministic one
+            try:
+                author_uuid = uuid.UUID(remote_id.split('/')[-1])
+            except (ValueError, IndexError):
+                author_uuid = uuid.uuid5(uuid.NAMESPACE_URL, remote_id)
+
+            # Map remote fields safely to local fields
+            web_url = author_data.get('page') or author_data.get('url') or author_data.get('web') or ''
+            bio = author_data.get('description') or author_data.get('profileDescription') or ''
+
+            author_obj, created = Author.objects.update_or_create(
+                fqid=remote_id,
+                defaults={
+                    'id': author_uuid,
+                    'username': author_data.get('displayName', f"remote-{str(author_uuid)[:8]}").replace(' ', ''),
+                    'display_name': author_data.get('displayName', ''),
+                    'host': author_data.get('host', ''),
+                    'github': author_data.get('github', ''),
+                    'profile_image': author_data.get('profileImage', ''),
+                    'web': web_url,
+                    'profile_description': bio,
+                    'is_local': False,
+                    'is_approved': True
+                }
+            )
+            
+            messages.success(request, f"Successfully found remote author: {author_obj.display_name}")
+            
+            # Trigger the follow action automatically using existing serializers
+            if current_author:
+                if not current_author.fqid:
+                    assign_author_urls(current_author, request)
+                
+                # Build payload using the same serializers the API uses
+                payload = serialize_follow_request(
+                    serialize_author(current_author, request),
+                    serialize_author(author_obj, request)
+                )
+                
+                node_base = _normalize_host(author_obj.host)
+                node = Node.objects.filter(host=node_base).first()
+                
+                if node:
+                    inbox_url = f"{author_obj.fqid.rstrip('/')}/inbox"
+                    success = post_to_remote_inbox(node, inbox_url, payload)
+                    if success:
+                        # Remote follows don't get accepts/denies, so we create the Follow directly
+                        Follow.objects.get_or_create(
+                            follower_fqid=current_author.fqid,
+                            followee_fqid=author_obj.fqid,
+                            defaults={"follower_id": current_author.id}
+                        )
+                        messages.success(request, "Follow request sent and recorded!")
+                    else:
+                        messages.error(request, "Found author, but failed to send follow request to their inbox.")
+                else:
+                    messages.error(request, "Node credentials not found to send request.")
+        else:
+            messages.error(request, "Could not fetch author from that URL. Verify the FQID and Node connection.")
+            
+        return redirect('admin_authors')
+
+
+    # --- 2. HANDLE SEARCH & DISPLAY (GET) ---
     query = (request.GET.get("q") or "").strip()
-    selected_host = (request.GET.get("host") or "").strip()
     page_number = request.GET.get("page", "1")
 
-    authors_qs = Author.objects.all().order_by("display_name", "username")
+    authors_qs = Author.objects.filter(is_approved=True).order_by("display_name", "username")
+    
     if query:
         authors_qs = authors_qs.filter(
-            Q(display_name__icontains=query)
-            | Q(username__icontains=query)
-            | Q(fqid__icontains=query)
-            | Q(host__icontains=query)
-            | Q(web__icontains=query)
+            Q(display_name__icontains=query) | 
+            Q(username__icontains=query) | 
+            Q(fqid__icontains=query) | 
+            Q(host__icontains=query)
         )
-    if selected_host:
-        authors_qs = authors_qs.filter(host=selected_host)
 
     paginator = Paginator(authors_qs, 25)
     authors_page = paginator.get_page(page_number)
-    current_author = getattr(request.user, "author", None)
+    
     following_fqids = set()
     pending_target_ids = set()
+    
     if current_author:
         if not current_author.fqid or not current_author.host or not current_author.web:
             assign_author_urls(current_author, request)
@@ -660,22 +734,12 @@ def admin_authors_view(request):
         listed_author.is_following = bool(listed_author.fqid and listed_author.fqid in following_fqids)
         listed_author.has_pending_request = bool(listed_author.id in pending_target_ids)
 
-    host_options = (
-        Author.objects.exclude(host__isnull=True)
-        .exclude(host="")
-        .values_list("host", flat=True)
-        .distinct()
-        .order_by("host")
-    )
-
     return render(
         request,
         "stored_authors.html",
         {
             "authors_page": authors_page,
             "q": query,
-            "selected_host": selected_host,
-            "host_options": host_options,
             "current_author": current_author,
         },
     )
@@ -802,77 +866,88 @@ def delete_entry_view(request, pk):
 @require_POST
 def follow_author_view(request, author_serial):
     """
-    Handles follow/unfollow for authors.
+    Handles follow/unfollow for authors from UI buttons.
     - If already following: unfollows immediately.
     - If a pending follow request exists: cancels it.
-    - Otherwise: creates a FollowRequest (issue #38 — target must approve it).
-    Authors cannot follow themselves.
+    - Otherwise: creates a local FollowRequest OR sends to a remote inbox.
     """
     current_author = request.user.author
     target_author = get_object_or_404(Author, id=author_serial)
 
+    # Smart redirect to keep user on the same page they clicked the button from
+    redirect_url = request.META.get('HTTP_REFERER', 'author_profile')
+    
+    def safe_redirect():
+        if redirect_url == 'author_profile':
+            return redirect('author_profile', author_serial=author_serial)
+        return redirect(redirect_url)
+
     if current_author == target_author:
         return HttpResponseForbidden("You cannot follow yourself.")
 
-    # ensure both authors have FQIDs
-    if not current_author.fqid or not current_author.host or not current_author.web:
+    if not current_author.fqid or not current_author.host:
         assign_author_urls(current_author, request)
-    if not target_author.fqid: # target_author might be a remote, in which case its fqid would always be set
+    if not target_author.fqid:
         assign_author_urls(target_author, request)
 
-    # if already following, unfollow
+    # 1. Check for existing follow (Unfollow)
     existing_follow = Follow.objects.filter(
         follower_fqid=current_author.fqid,
         followee_fqid=target_author.fqid
     ).first()
+    
     if existing_follow:
         existing_follow.delete()
-        return redirect("author_profile", author_serial=author_serial)
+        messages.success(request, f"You have unfollowed {target_author.display_name or target_author.username}.")
+        return safe_redirect()
 
-    # if a pending request exists, cancel it
+    # 2. Check for pending request (Cancel)
     existing_request = FollowRequest.objects.filter(
         requester=current_author,
         target=target_author
     ).first()
+    
     if existing_request:
         existing_request.delete()
-        return redirect("author_profile", author_serial=author_serial)
+        messages.success(request, f"Cancelled follow request to {target_author.display_name or target_author.username}.")
+        return safe_redirect()
 
-    # otherwise, send a new follow request, and if they are a remote author send the request to their node and just show them as following
+    # 3. Handle new follow request
+    target_host = _normalize_host(target_author.host or "") if target_author.host else ""
+    current_host = _normalize_host(current_author.host or "") if current_author.host else ""
 
-    target_host = (target_author.host or "").rstrip("/")
-    current_host = (current_author.host or "").rstrip("/")
-
-    if target_host and current_host and target_host == current_host:
-        FollowRequest.objects.create(requester=current_author, target=target_author)
+    # Local Follow
+    if target_author.is_local or (target_host and target_host == current_host):
+        FollowRequest.objects.get_or_create(requester=current_author, target=target_author)
+        messages.success(request, f"Follow request sent to {target_author.display_name or target_author.username}!")
+    
+    # Remote Follow
     else:
         node = get_node_for_host(target_author.host or target_author.fqid or "")
+        if not node:
+            messages.error(request, "Failed to find remote node configuration for this author.")
+            return safe_redirect()
 
-        if not node or not target_author.fqid:
-            logger.warning(f"Failed to find remote node or remote author fqid not set - follow_author_view: node = {str(node)}")
+        inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
 
-            return redirect("author_profile", author_serial=author_serial)
+        # Build payload using the same serializers the API uses
+        payload = serialize_follow_request(
+            serialize_author(current_author, request), 
+            serialize_author(target_author, request)
+        )
 
-        remote_author_serial = _extract_author_id_from_fqid(target_author.fqid)
-        if not remote_author_serial:
-            logger.warning("Failed to parse remote author id from fqid in follow_author_view: %s", target_author.fqid)
-            return redirect("author_profile", author_serial=author_serial)
-        node_host = (node.host or "").rstrip("/") + "/"
-        url = f"{node_host}authors/{remote_author_serial}/inbox"
-
-        payload = serialize_follow_request(serialize_author(current_author, request), serialize_remote_author(request, target_author))
-
-        if post_to_remote_inbox(node, url, payload):
+        if post_to_remote_inbox(node, inbox_url, payload):
+            # Remote follows don't get accepts/denies, so create the Follow directly
             Follow.objects.get_or_create(
                 follower_fqid=current_author.fqid,
-                followee_fqid=target_author.fqid
+                followee_fqid=target_author.fqid,
+                defaults={"follower_id": current_author.id, "followee_id": target_author.id}
             )
+            messages.success(request, f"Successfully followed remote author: {target_author.display_name or target_author.username}!")
         else:
-            # failed to send request to their node
-            logger.warning(f"Failed to send follow request - follow_author_view: node = {str(node)}")
-            pass
+            messages.error(request, "Failed to send follow request to their remote inbox.")
 
-    return redirect("author_profile", author_serial=author_serial)
+    return safe_redirect()
 
 
 # issue #38: approve a follow request
