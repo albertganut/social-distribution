@@ -81,6 +81,12 @@ urlpatterns = [
     path('api/entries/counts/', api_views.get_entries_counts, name='entries_counts'),
     path('api/entries/counts', api_views.get_entries_counts),
 
+    # GET /api/commented/{COMMENT_FQID}, /api/liked/{LIKE_FQID} (spec)
+    path('api/commented/<path:comment_fqid>/', api_views.get_comment_by_global_fqid, name='comment_by_global_fqid'),
+    path('api/commented/<path:comment_fqid>', api_views.get_comment_by_global_fqid),
+    path('api/liked/<path:like_fqid>/', api_views.get_like_by_global_fqid, name='like_by_global_fqid'),
+    path('api/liked/<path:like_fqid>', api_views.get_like_by_global_fqid),
+
     # GET /authors/<uuid:author_serial>/ - HTML profile page for a single author
     path("authors/<uuid:author_serial>/", views.author_profile, name = "author_profile"),
 
@@ -146,10 +152,6 @@ urlpatterns = [
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/', api_views.entry_detail, name="entry_detail"),
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>', api_views.entry_detail),
 
-    # GET the public entry whose URL is entry_fqid (friends only must be authenticated) (local)
-    path("api/entries/<path:entry_fqid>/", api_views.entry_by_fqid, name = "entry_by_fqid"),
-    path("api/entries/<path:entry_fqid>", api_views.entry_by_fqid),
-
     # GET/POST creation url if post, get recent entries from author if get (local - GET POST, remote - GET)
     path('api/authors/<uuid:author_serial>/entries/', api_views.author_entries, name="author_entries"),
     path('api/authors/<uuid:author_serial>/entries', api_views.author_entries),
@@ -159,11 +161,15 @@ urlpatterns = [
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/image/', api_views.entry_as_image, name="entry_as_image"),
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/image', api_views.entry_as_image),
 
-
-    # GET local/remote for a public entry converted to binary
+    # By full entry FQID: /likes, /image, /comments before bare GET entry
+    path('api/entries/<path:entry_fqid>/likes/', api_views.get_entry_likes_by_fqid, name='entry_likes_by_fqid'),
+    path('api/entries/<path:entry_fqid>/likes', api_views.get_entry_likes_by_fqid),
     path('api/entries/<path:entry_fqid>/image/', api_views.entry_as_image_by_fqid, name="entry_as_image_by_fqid"),
     path('api/entries/<path:entry_fqid>/image', api_views.entry_as_image_by_fqid),
-
+    path('api/entries/<path:entry_fqid>/comments/', api_views.get_entry_comments_by_fqid, name='entry_comments_by_fqid'),
+    path('api/entries/<path:entry_fqid>/comments', api_views.get_entry_comments_by_fqid),
+    path("api/entries/<path:entry_fqid>/", api_views.entry_by_fqid, name="entry_by_fqid"),
+    path("api/entries/<path:entry_fqid>", api_views.entry_by_fqid),
 
     ### COMMENTS API
     # GET /api/authors/.../entries/.../comments/{COMMENT_FQID}
@@ -174,12 +180,11 @@ urlpatterns = [
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments/', api_views.get_entry_comments, name='entry_comments'),
     path('api/authors/<uuid:author_serial>/entries/<uuid:entry_serial>/comments', api_views.get_entry_comments),
 
-    # GET /api/entries/{ENTRY_FQID}/comments (FQID can contain slashes, so use re_path)
-    path('api/entries/<path:entry_fqid>/comments/', api_views.get_entry_comments_by_fqid, name='entry_comments_by_fqid'),
-    path('api/entries/<path:entry_fqid>/comments', api_views.get_entry_comments_by_fqid),
-
     ### COMMENTED API
-    # POST /api/authors/{AUTHOR_SERIAL}/commented
+    # GET /api/authors/{AUTHOR_SERIAL}/commented/{COMMENT_SERIAL} (before list/create commented)
+    path('api/authors/<uuid:author_serial>/commented/<path:comment_serial>/', api_views.get_single_comment_by_commented_serial, name='single_comment_commented'),
+    path('api/authors/<uuid:author_serial>/commented/<path:comment_serial>', api_views.get_single_comment_by_commented_serial),
+    # POST /api/authors/{AUTHOR_SERIAL}/commented, GET list
     path('api/authors/<uuid:author_serial>/commented/', api_views.create_comment, name='create_comment'),
     path('api/authors/<uuid:author_serial>/commented', api_views.create_comment),
 

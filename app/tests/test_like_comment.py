@@ -134,6 +134,25 @@ class CommentsAPITestCase(TestCase):
         )
         self.assertTrue(Comment.objects.filter(fqid=comment_id, entry=self.entry).exists())
 
+    def test_spec_get_single_comment_via_commented_serial(self):
+        self.client.force_authenticate(user=self.user)
+        c = Comment.objects.create(author=self.author, entry=self.entry, comment="Via commented path")
+        c.refresh_from_db()
+        url = f"/api/authors/{self.author.id}/commented/{c.uuid}"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["comment"], "Via commented path")
+        self.assertIn("web", response.json())
+
+    def test_spec_get_comment_via_api_commented_fqid(self):
+        self.client.force_authenticate(user=self.user)
+        c = Comment.objects.create(author=self.author, entry=self.entry, comment="Global commented")
+        c.refresh_from_db()
+        url = f"/api/commented/{quote(c.fqid, safe='')}/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["id"], c.fqid)
+
 
 class LikesAPITestCase(TestCase):
     """Tests for like/unlike API endpoints."""
@@ -218,6 +237,30 @@ class LikesAPITestCase(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["count"], 1)
+
+    def test_spec_get_entry_likes_by_encoded_entry_fqid(self):
+        """GET /api/entries/{ENTRY_FQID}/likes"""
+        Like.objects.create(author=self.author, object_fqid=self.entry_fqid)
+        enc = quote(self.entry_fqid, safe="")
+        response = self.client.get(f"/api/entries/{enc}/likes")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["type"], "likes")
+        self.assertEqual(data["count"], 1)
+        self.assertIn("web", data)
+
+    def test_spec_get_like_via_api_liked_fqid(self):
+        """GET /api/liked/{LIKE_FQID} — liker session."""
+        self.client.force_authenticate(user=self.user)
+        Like.objects.create(author=self.author, object_fqid=self.entry_fqid)
+        like = Like.objects.get(author=self.author)
+        like.refresh_from_db()
+        self.assertTrue(like.fqid)
+        url = f"/api/liked/{quote(like.fqid, safe='')}/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["type"], "like")
+        self.assertEqual(response.json()["object"], self.entry_fqid)
 
     def test_get_entry_likes_unifies_posts_and_entries_fqid_styles(self):
         """Remote nodes often use /posts/{uuid} as entry id; likes may still use /entries/{uuid}."""
