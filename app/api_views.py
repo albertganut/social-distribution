@@ -374,9 +374,14 @@ def serialize_entry(entry, request, for_remote=False):
     content_type = entry.content_type
     has_primary_image = bool(entry.image_upload)
 
+    base_url = get_base_url(request)
+    entry_fqid = entry.fqid or f"{base_url}/api/authors/{entry.author_id}/entries/{entry.uuid}"
+    entry_web = f"{base_url}/entry/{entry.uuid}"
+
     data = {
         "type": "entry",
         "id": get_entry_fqid(entry, request),
+        "web": entry_web,
         "title": entry.title,
         "description": entry.description,
         "contentType": content_type,
@@ -419,6 +424,30 @@ def serialize_entry(entry, request, for_remote=False):
                     pass
         if extra_images:
             data["images"] = extra_images
+    # defaults to 10 comments and 50 likes
+    comments = Comment.objects.filter(entry=entry).order_by("-published")[:10]
+    comment_count = Comment.objects.filter(entry=entry).count()
+    data["comments"] = {
+        "type": "comments",
+        "id": f"{entry_fqid.rstrip("/")}/comments",
+        "web": entry_web,
+        "page_number": 1,
+        "size": 10,
+        "count": comment_count,
+        "src": [serialize_comment(c, request, include_likes=True) for c in comments],
+    }
+
+    likes = Like.objects.filter(object_fqid=entry_fqid).order_by("-published")[:50]
+    like_count = Like.objects.filter(object_fqid=entry_fqid).count()
+    data["likes"] = {
+        "type": "likes",
+        "id": f"{entry_fqid.rstrip("/")}/likes",
+        "web": entry_web,
+        "page_number": 1,
+        "size": 50,
+        "count": like_count,
+        "src": [serialize_like(l, request) for l in likes],
+    }
 
     return data
 
