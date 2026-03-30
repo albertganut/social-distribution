@@ -167,6 +167,56 @@ def _normalize_fqid_url(s):
     return str(s).strip().rstrip("/")
 
 
+def _as2_link_id(val):
+    """String id from ActivityStreams string or Link/object dict (`id`, `url`, `href`)."""
+    if val is None:
+        return ""
+    if isinstance(val, str):
+        return _normalize_fqid_url(val)
+    if isinstance(val, dict):
+        inner = val.get("id") or val.get("url") or val.get("href")
+        if isinstance(inner, str) and inner.strip():
+            return _normalize_fqid_url(inner)
+    return ""
+
+
+def _activitystreams_object_target_url(val):
+    """Like/unlike `object`: string or AS2 object; strip trailing `/likes` when present."""
+    s = _as2_link_id(val)
+    if not s:
+        return ""
+    if s.lower().endswith("/likes"):
+        s = _normalize_fqid_url(s[: -len("/likes")])
+    return s
+
+
+def _inbox_activity_actor_fqid(obj, *, actor_first=False):
+    """Liker FQID from `author` and/or `actor` (string or dict)."""
+    def from_actor():
+        actor = obj.get("actor")
+        if isinstance(actor, str) and actor.strip():
+            return _normalize_fqid_url(actor)
+        if isinstance(actor, dict):
+            aid = actor.get("id")
+            if aid:
+                return _normalize_fqid_url(str(aid).strip())
+        return ""
+
+    def from_author():
+        author_obj = obj.get("author")
+        if isinstance(author_obj, dict):
+            aid = author_obj.get("id")
+            if aid:
+                return _normalize_fqid_url(str(aid).strip())
+        if isinstance(author_obj, str) and author_obj.strip():
+            return _normalize_fqid_url(author_obj)
+        return ""
+
+    if actor_first:
+        return from_actor() or from_author()
+    return from_author() or from_actor()
+
+
 def _canonical_like_object_fqid(object_fqid, request):
     """Normalize liked object URL to the entry/comment FQID we use for storage and listing."""
     raw = _normalize_fqid_url(object_fqid)
@@ -537,21 +587,17 @@ def can_access_friends_only_comments(requester, entry, comments_qs, request):
 
 
 def forward_comment_to_inbox(comment, entry, request):
-    """Forward comment to remote author's inbox using Node credentials."""
-    entry_author = entry.author
+    """
+    Fan out new comment to entry author + followers' inboxes (same JSON as local API).
+    Skips the comment author's inbox — they already have the row from POST.
+    """
     comment_payload = serialize_comment(comment, request, include_likes=False)
-    if entry_author.is_local:
-        handle_inbox_comment(entry_author, comment_payload, request)
-    else:
-        if not entry_author.fqid:
-            logger.warning(f"Cannot forward comment to remote author - no FQID set")
-            return
-        parsed = urlparse(entry_author.fqid)
-        node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
-        inbox_url = f"{entry_author.fqid.rstrip('/')}/inbox"
-        success = post_to_remote_inbox(node, inbox_url, comment_payload)
-        if not success:
-            logger.warning(f"Failed to forward comment {comment.uuid} to remote inbox {inbox_url}")
+    recipients = _collect_entry_activity_recipient_fqids(entry, request)
+    commenter_fqid = comment.author.fqid or get_author_fqid(comment.author, request)
+    if commenter_fqid:
+        recipients.discard(commenter_fqid)
+    if recipients:
+        _fanout_comment_to_recipients(comment_payload, recipients, request)
 
 def is_local_url(url, request):
     """Check if URL is local to this node"""
@@ -588,7 +634,7 @@ def _fanout_like_to_recipients(like_obj, recipient_author_fqids, request):
             continue
         try:
             local_recipient = Author.objects.filter(fqid=recipient_fqid).first()
-            if local_recipient:
+            if local_recipient and local_recipient.is_local:
                 handle_inbox_like(local_recipient, like_obj, request)
                 continue
 
@@ -649,6 +695,134 @@ def _collect_like_recipient_fqids(target_author_fqids):
     )
     recipients.update(follower_fqids)
     return recipients
+
+
+def _collect_entry_activity_recipient_fqids(entry, request):
+    """
+    Author FQIDs whose inboxes should receive activity (likes/comments) on this entry.
+    Matches push_entry_to_remote_followers: entry author plus followers; FRIENDS → mutual only.
+    """
+    if not entry or entry.visibility == "DELETED":
+        return set()
+    author = entry.author
+    author_fqid = author.fqid or get_author_fqid(author, request)
+    recipients = set()
+    if author_fqid:
+        recipients.add(author_fqid)
+    follower_fqids = set(
+        Follow.objects.filter(followee_fqid=author_fqid)
+        .exclude(follower_fqid__isnull=True)
+        .values_list("follower_fqid", flat=True)
+    )
+    if entry.visibility == "FRIENDS":
+        following_fqids = set(
+            Follow.objects.filter(follower_fqid=author_fqid).values_list("followee_fqid", flat=True)
+        )
+        following_fqids.discard(None)
+        follower_fqids = follower_fqids & following_fqids
+    recipients.update(follower_fqids)
+    return recipients
+
+
+def _resolve_entry_for_like_object(object_fqid, request):
+    """Entry that owns the liked object (entry or parent entry of comment)."""
+    norm = _normalize_fqid_url(object_fqid)
+    if not norm:
+        return None
+    comment = Comment.objects.filter(fqid=norm).first()
+    if not comment:
+        c_uuid = _extract_uuid_from_fqid(norm, {"commented", "comments"})
+        if c_uuid:
+            comment = Comment.objects.filter(uuid=c_uuid).first()
+    if comment:
+        return comment.entry
+    return _resolve_entry_from_fqid(norm, request)
+
+
+def _fanout_comment_to_recipients(comment_payload, recipient_author_fqids, request):
+    """Deliver serialized comment to local/remote follower inboxes (same shape as GET API)."""
+    if not comment_payload or not recipient_author_fqids:
+        return
+    for recipient_fqid in recipient_author_fqids:
+        if not recipient_fqid:
+            continue
+        try:
+            local_recipient = Author.objects.filter(fqid=recipient_fqid).first()
+            if local_recipient and local_recipient.is_local:
+                handle_inbox_comment(local_recipient, comment_payload, request)
+                continue
+            parsed = urlparse(str(recipient_fqid))
+            if not parsed.scheme or not parsed.netloc:
+                logger.warning("Skipping comment fanout for malformed recipient FQID: %s", recipient_fqid)
+                continue
+            remote_author_id = _extract_author_id_from_fqid(recipient_fqid)
+            if not remote_author_id:
+                logger.warning("Skipping comment fanout; cannot parse author id from %s", recipient_fqid)
+                continue
+            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+            if not node:
+                logger.warning("Skipping comment fanout; no node configured for %s", recipient_fqid)
+                continue
+            inbox_url = f"{parsed.scheme}://{parsed.netloc}/api/authors/{remote_author_id}/inbox"
+            post_to_remote_inbox(node, inbox_url, comment_payload)
+        except Exception:
+            logger.exception("Unexpected comment fanout error for recipient %s", recipient_fqid)
+
+
+def _fanout_unlike_to_recipients(liker_author, like_fqid, object_fqid, recipient_author_fqids, request):
+    """Post the same unlike payload to each recipient inbox (mirrors like fanout)."""
+    if not liker_author or not object_fqid or not recipient_author_fqids:
+        return
+    liker_fqid_str = liker_author.fqid or get_author_fqid(liker_author, request)
+    if not liker_fqid_str:
+        logger.warning("_fanout_unlike_to_recipients: liker has no fqid")
+        return
+    name = liker_author.display_name or liker_author.username or "Author"
+    unlike_payload = {
+        "type": "unlike",
+        "object": object_fqid,
+        "actor": liker_fqid_str,
+        "author": serialize_author(liker_author, request),
+        "summary": f"{name} removed their like",
+    }
+    if like_fqid:
+        unlike_payload["id"] = like_fqid
+    for recipient_fqid in recipient_author_fqids:
+        if not recipient_fqid:
+            continue
+        try:
+            local_recipient = Author.objects.filter(fqid=recipient_fqid).first()
+            if local_recipient and local_recipient.is_local:
+                handle_inbox_unlike(local_recipient, unlike_payload, request)
+                continue
+            parsed = urlparse(str(recipient_fqid))
+            if not parsed.scheme or not parsed.netloc:
+                continue
+            remote_author_id = _extract_author_id_from_fqid(recipient_fqid)
+            if not remote_author_id:
+                continue
+            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+            if not node:
+                continue
+            inbox_url = f"{parsed.scheme}://{parsed.netloc}/api/authors/{remote_author_id}/inbox"
+            post_to_remote_inbox(node, inbox_url, unlike_payload)
+        except Exception:
+            logger.exception("Unexpected unlike fanout error for recipient %s", recipient_fqid)
+
+
+def _fanout_unlike_after_local_remove(like, liker_author, request):
+    """Notify follower inboxes that a like was removed."""
+    object_fqid = like.object_fqid
+    entry = _resolve_entry_for_like_object(object_fqid, request)
+    liker_fqid = liker_author.fqid or get_author_fqid(liker_author, request)
+    if entry:
+        recipients = _collect_entry_activity_recipient_fqids(entry, request)
+        if liker_fqid:
+            recipients.discard(liker_fqid)
+        _fanout_unlike_to_recipients(liker_author, like.fqid, object_fqid, recipients, request)
+    else:
+        target = like_activity_target_author(object_fqid, request)
+        forward_unlike_inbox(target, liker_author, like.fqid, object_fqid, request)
 
 
 def handle_inbox_comment(author, comment_obj, request):
@@ -1007,8 +1181,7 @@ def create_like(request, author_serial):
         ).first()
         if not like:
             return JsonResponse({"message": "Like removed"}, status=200)
-        target = like_activity_target_author(like.object_fqid, request)
-        forward_unlike_inbox(target, requesting_author, like.fqid, like.object_fqid, request)
+        _fanout_unlike_after_local_remove(like, requesting_author, request)
         like.delete()
         return JsonResponse({"message": "Like removed"}, status=200)
 
@@ -1064,15 +1237,12 @@ def create_like(request, author_serial):
         like_payload = serialize_like(like, request)
         like_payload["type"] = "like"
 
-        if target_author != requesting_author:
-            if target_author.is_local:
-                handle_inbox_like(target_author, like_payload, request)
-            elif target_author.fqid:
-                parsed = urlparse(target_author.fqid)
-                node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
-                inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
-                if node:
-                    post_to_remote_inbox(node, inbox_url, like_payload)
+        recipients = _collect_entry_activity_recipient_fqids(entry, request)
+        liker_fqid = requesting_author.fqid or get_author_fqid(requesting_author, request)
+        if liker_fqid:
+            recipients.discard(liker_fqid)
+        if recipients:
+            _fanout_like_to_recipients(like_payload, recipients, request)
 
         return JsonResponse(serialize_like(like, request), status=201)
 
@@ -1140,53 +1310,36 @@ def handle_inbox_like(author, like_obj, request):
     )
 
 
-def _inbox_unlike_liker_fqid(unlike_obj):
-    """Zooper-style unlike may use string `actor`; others use `author` object only."""
-    actor = unlike_obj.get("actor")
-    if isinstance(actor, str) and actor.strip():
-        return _normalize_fqid_url(actor)
-    if isinstance(actor, dict):
-        aid = actor.get("id")
-        if aid:
-            return _normalize_fqid_url(aid)
-    author_obj = unlike_obj.get("author")
-    if isinstance(author_obj, dict):
-        aid = author_obj.get("id")
-        if aid:
-            return _normalize_fqid_url(aid)
-    if isinstance(author_obj, str) and author_obj.strip():
-        return _normalize_fqid_url(author_obj)
-    return ""
-
-
 def handle_inbox_unlike(_author, unlike_obj, request):
     """
-    Remove a like from inbox. Prefer `id` (like FQID). If absent, match by `object`
-    (entry/comment FQID) plus liker from `actor` (string) and/or `author` (Zooper).
+    Remove a like from inbox. Prefer `id` (like FQID). If absent, or id matches no row,
+    match by `object` plus `actor` / `author` (Zooper, AS2 object dicts).
     """
-    like_fqid = unlike_obj.get("id")
+    like_fqid = _as2_link_id(unlike_obj.get("id"))
     if like_fqid:
-        fq = _normalize_fqid_url(str(like_fqid).strip())
-        if fq:
-            Like.objects.filter(fqid=fq).delete()
-        return
+        deleted, _ = Like.objects.filter(fqid=like_fqid).delete()
+        if deleted:
+            return
 
-    object_fqid = unlike_obj.get("object")
+    object_fqid = _activitystreams_object_target_url(unlike_obj.get("object"))
     if not object_fqid:
-        logger.warning("handle_inbox_unlike: missing id and object")
+        if like_fqid:
+            logger.debug("handle_inbox_unlike: like id matched no row and object missing/invalid")
+        else:
+            logger.warning("handle_inbox_unlike: missing id and object")
         return
 
-    liker_fqid = _inbox_unlike_liker_fqid(unlike_obj)
+    liker_fqid = _inbox_activity_actor_fqid(unlike_obj, actor_first=True)
     if not liker_fqid:
         logger.warning("handle_inbox_unlike: missing actor/author for object-based unlike")
         return
 
     raw_object = _normalize_fqid_url(object_fqid)
-    match_aliases = _like_object_match_aliases(raw_object, request)
+    match_aliases = _like_object_match_aliases(object_fqid, request)
     if not match_aliases:
         Like.objects.filter(
             author_id=liker_fqid,
-            object_fqid=_normalize_fqid_url(object_fqid),
+            object_fqid=raw_object,
         ).delete()
         return
     Like.objects.filter(author_id=liker_fqid, object_fqid__in=match_aliases).delete()
@@ -1240,9 +1393,8 @@ def forward_unlike_inbox(target_author, liker_author, like_fqid, object_fqid, re
 
 
 def _delete_like_and_fanout_unlike(existing, request):
-    """Remove a like and forward unlike to the same inbox target as like creation."""
-    target = like_activity_target_author(existing.object_fqid, request)
-    forward_unlike_inbox(target, existing.author, existing.fqid, existing.object_fqid, request)
+    """Remove a like and fan out unlike to the same recipient set as like creation."""
+    _fanout_unlike_after_local_remove(existing, existing.author, request)
     existing.delete()
 
 
@@ -1710,16 +1862,12 @@ def toggle_entry_like_compat(request, author_serial, entry_serial):
     )
     like_payload = serialize_like(like, request)
     like_payload["type"] = "like"
-    target_author = entry.author
-    if target_author != liker:
-        if target_author.is_local:
-            handle_inbox_like(target_author, like_payload, request)
-        elif target_author.fqid:
-            parsed = urlparse(target_author.fqid)
-            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
-            inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
-            if node:
-                post_to_remote_inbox(node, inbox_url, like_payload)
+    recipients = _collect_entry_activity_recipient_fqids(entry, request)
+    liker_fqid = liker.fqid or get_author_fqid(liker, request)
+    if liker_fqid:
+        recipients.discard(liker_fqid)
+    if recipients:
+        _fanout_like_to_recipients(like_payload, recipients, request)
     return JsonResponse({"liked": True, "like_count": total + 1})
 
 
@@ -1770,16 +1918,12 @@ def toggle_comment_like_compat(request, comment_id):
     )
     like_payload = serialize_like(like, request)
     like_payload["type"] = "like"
-    target_author = comment.author
-    if target_author != liker:
-        if target_author.is_local:
-            handle_inbox_like(target_author, like_payload, request)
-        elif target_author.fqid:
-            parsed = urlparse(target_author.fqid)
-            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
-            inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
-            if node:
-                post_to_remote_inbox(node, inbox_url, like_payload)
+    recipients = _collect_entry_activity_recipient_fqids(entry, request)
+    liker_fqid = liker.fqid or get_author_fqid(liker, request)
+    if liker_fqid:
+        recipients.discard(liker_fqid)
+    if recipients:
+        _fanout_like_to_recipients(like_payload, recipients, request)
     return JsonResponse({"liked": True, "like_count": total + 1})
 
 

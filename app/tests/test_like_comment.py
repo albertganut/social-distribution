@@ -470,6 +470,63 @@ class LikesAPITestCase(TestCase):
         handle_inbox_unlike(self.author, {"type": "unlike", "id": like_id}, request)
         self.assertEqual(Like.objects.count(), 0)
 
+    def test_inbox_unlike_wrong_id_falls_back_to_object_and_actor(self):
+        """Remote unlike id often does not match our stored like FQID."""
+        rf = RequestFactory()
+        request = rf.post("/api/authors/x/inbox")
+        stored_like_id = f"http://testserver/api/authors/{self.author.id}/liked/{uuid.uuid4()}"
+        Like.objects.create(
+            author=self.author,
+            object_fqid=self.entry_fqid,
+            fqid=stored_like_id,
+        )
+        handle_inbox_unlike(
+            self.author,
+            {
+                "type": "unlike",
+                "id": "https://other.node/api/authors/x/liked/wrong",
+                "actor": self.author.fqid,
+                "object": self.entry_fqid,
+            },
+            request,
+        )
+        self.assertEqual(Like.objects.count(), 0)
+
+    def test_inbox_unlike_integer_comment_path_matches_stored_like(self):
+        """Nodes like MidnightBlue use /commented/21 instead of UUID in URLs."""
+        rf = RequestFactory()
+        request = rf.post("/api/authors/x/inbox")
+        other = User.objects.create_user(username="entry_owner_int", password="pass").author
+        other.fqid = f"http://testserver/api/authors/{other.id}"
+        other.is_approved = True
+        _with_host(other)
+        entry = Entry.objects.create(
+            uuid=uuid.uuid4(),
+            author=other,
+            title="E",
+            visibility="PUBLIC",
+            content="c",
+        )
+        entry.refresh_from_db()
+        remote_comment_url = f"http://remote.example/api/authors/{other.id}/commented/21"
+        comment = Comment.objects.create(
+            author=other,
+            entry=entry,
+            comment="c",
+            fqid=remote_comment_url,
+        )
+        Like.objects.create(author=self.author, object_fqid=comment.fqid, fqid=None)
+        handle_inbox_unlike(
+            self.author,
+            {
+                "type": "unlike",
+                "actor": self.author.fqid,
+                "object": remote_comment_url,
+            },
+            request,
+        )
+        self.assertEqual(Like.objects.filter(object_fqid=comment.fqid).count(), 0)
+
 
 class LikesVisibilityAPITestCase(TestCase):
     """Tests that entry likes follow entry visibility access rules."""
