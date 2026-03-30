@@ -5,7 +5,7 @@ from django.test import TestCase, Client
 from django.contrib.auth.models import User
 from django.urls import reverse
 
-from app.models import Author, Entry, Follow
+from app.models import Author, Entry, Follow, Like
 
 
 class EntriesAPITestCase(TestCase):
@@ -299,9 +299,8 @@ class InboxEntryResyncTestCase(TestCase):
             host="http://testserver/api/",
         )
         self.remote_author_fqid = "http://remote.node/api/authors/22222222-2222-2222-2222-222222222222"
-        self.entry_fqid = (
-            f"{self.remote_author_fqid.rstrip('/')}/posts/deadbeef-dead-beef-dead-beefdeadbeef"
-        )
+        self.remote_entry_uuid = uuid.UUID("aaaaaaaa-bbbb-cccc-dddd-000000000001")
+        self.entry_fqid = f"{self.remote_author_fqid.rstrip('/')}/posts/{self.remote_entry_uuid}"
         self.author_payload = {
             "type": "author",
             "id": self.remote_author_fqid,
@@ -330,6 +329,7 @@ class InboxEntryResyncTestCase(TestCase):
 
         handle_inbox_entry(self.follower_author, self._base_entry_payload())
         e = Entry.objects.get(fqid=self.entry_fqid)
+        self.assertEqual(e.uuid, self.remote_entry_uuid)
         self.assertEqual(e.title, "V1")
 
         p2 = self._base_entry_payload()
@@ -356,3 +356,37 @@ class InboxEntryResyncTestCase(TestCase):
         handle_inbox_entry(self.follower_author, tombstone)
         e.refresh_from_db()
         self.assertEqual(e.visibility, "DELETED")
+
+    def test_follower_stream_like_counts_match_api_entry_likes(self):
+        """On a follower node, likes stored under a foreign-shaped object URL still count in the stream."""
+        from app.api_views import handle_inbox_entry
+        from app.views import _get_entry_like_counts
+        from django.test import RequestFactory
+
+        handle_inbox_entry(self.follower_author, self._base_entry_payload())
+        entry = Entry.objects.get(fqid=self.entry_fqid)
+        alt_object = (
+            f"http://yet-another.node/api/authors/{entry.author_id}/entries/{entry.uuid}"
+        )
+        Like.objects.create(author=self.follower_author, object_fqid=alt_object)
+
+        rf = RequestFactory()
+        request = rf.get("/stream", HTTP_HOST="testserver")
+        counts = _get_entry_like_counts(request, [entry])
+        self.assertEqual(counts[str(entry.uuid)], 1)
+
+    def test_follower_resolve_entry_by_local_api_style_url(self):
+        """Viewer node often references the same post as /api/authors/{id}/entries/{uuid} (local host)."""
+        from app.api_views import _resolve_entry_from_fqid, handle_inbox_entry
+        from django.test import RequestFactory
+
+        handle_inbox_entry(self.follower_author, self._base_entry_payload())
+        entry = Entry.objects.get(fqid=self.entry_fqid)
+        rf = RequestFactory()
+        request = rf.get("/", HTTP_HOST="testserver")
+        local_style = (
+            f"http://testserver/api/authors/{entry.author_id}/entries/{entry.uuid}"
+        )
+        resolved = _resolve_entry_from_fqid(local_style, request)
+        self.assertIsNotNone(resolved)
+        self.assertEqual(resolved.pk, entry.pk)

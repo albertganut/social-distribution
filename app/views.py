@@ -169,18 +169,16 @@ def stream_view(request):
     return render(request, 'stream.html', {'entries': entries})
 
 def _get_entry_like_counts(request, entries):
-    """Build dict of entry uuid -> like count for display. Uses same FQID format as API."""
+    """Build dict of entry uuid -> like count for display (same matching rules as GET .../likes)."""
     if not entries:
         return {}
-    from app.api_views import get_entry_fqid
-    fqid_to_uuid = {}
+    from app.api_views import _entry_like_q
+    from app.models import Like
+
+    result = {}
     for e in entries:
-        fqid = get_entry_fqid(e, request)
-        fqid_to_uuid[fqid] = str(e.uuid)
-    from django.db.models import Count
-    fqids = list(fqid_to_uuid.keys())
-    counts = dict(Like.objects.filter(object_fqid__in=fqids).values('object_fqid').annotate(c=Count('uuid')).values_list('object_fqid', 'c'))
-    return {fqid_to_uuid[fqid]: counts.get(fqid, 0) for fqid in fqids}
+        result[str(e.uuid)] = Like.objects.filter(_entry_like_q(e, request)).count()
+    return result
 
 
 #story 35: authors can view PUBLIC entries
