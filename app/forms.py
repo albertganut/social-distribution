@@ -121,54 +121,42 @@ class NodeForm(forms.ModelForm):
             return False, str(e)[:120]
 
     def add_authors(self, host, username, password):
-        created_count = 0
-        skipped_count = 0
         url = host.rstrip("/") + "/authors/"
 
+        # find the node object for this host to update is_mutual based on response
+        node = Node.objects.filter(host=host).first()
+
         try:
-            resp = requests.get(url,
-                         timeout=10,
-                         auth=(username, password), 
-                         headers={"Accept": "application/json"})
-            if resp.status_code != 200:
-                return False, f"Unable to connect to node: status code {resp.status_code}"
-            
-            data = resp.json()
-            authors_list = data.get("authors",[])
+            response = requests.get(
+                url,
+                timeout=10,
+                headers={"Accept": "application/json"}
+            )
+            # if we get a 403, it means the node is waiting for the other node to add them back
+            if response.status_code == 403:
+                if node:
+                    node.is_mutual = False
+                    node.save(update_fields = ["is_mutual"])
+                return False, "Waiting for other node to accept you (403 Forbidden). Mutual handshake not complete."
+            # if we get an error code other than 200 or 403, it means we couldnt connect properly to the node or there was an error on their end
+            if response.status_code != 200:
+                if node:
+                    node.is_mutual = False
+                    node.save(update_fields = ["is_mutual"])
+                return False, f"Unable to connect to node: status code {response.status_code}"
 
-            for author_json in authors_list:
-                try:
-                    author_fqid = author_json.get("id", "")
-                    if not author_fqid:
-                        # malformed author object
-                        skipped_count += 1
-                        continue
-                    remote_author, created = Author.objects.get_or_create(
-                        fqid=author_fqid,
-                        defaults={
-                            "username": author_json.get("username") or author_json.get("displayName") or f"remote-{author_json.split('/')[-1][:8]}",
-                            "display_name": author_json.get("displayName"),
-                            "host": author_json.get("host") or host,
-                            "profile_image": author_json.get("profileImage"),
-                            "web": author_json.get("web"),
-                            "github": author_json.get("github"),
-                            "is_local": False
-                        }
-                    )
-                    print(remote_author.id)
-                    if created:
-                        created_count += 1
-                    else:
-                        skipped_count += 1
-                except Exception as e:
-                    # malformed or incomplete author object
-                    skipped_count += 1
-                    continue
+            # if we get here then the connection on both sides is successful and we can mark the node as mutual
+            if node:
+                node.is_mutual = True
+                node.save(update_fields = ["is_mutual"])
 
-        except Exception as e:
-            return False, "Unable to add author objects locally when adding node"
-        
-        return True, f"Created {created_count} authors and skipped creating {skipped_count} authors"
+        except Exception:
+            if node:
+                node.is_mutual = False
+                node.save(update_fields = ["is_mutual"])
+            return False, "Unable to complete handshake with node"
+
+        return True, "Node handshake complete. Mutual connection established."
 
     def save(self, commit=True):
         instance = super().save(commit=False)
