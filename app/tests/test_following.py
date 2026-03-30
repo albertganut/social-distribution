@@ -1,8 +1,9 @@
+import base64
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
-from app.models import Author, Node, Follow, FollowRequest2
+from app.models import Author, Node, Follow, FollowRequest
 from urllib.parse import quote
 from unittest.mock import patch
 
@@ -48,15 +49,15 @@ class FollowingAPITest(TestCase):
 
 
     def test_put_following_creates_follow(self):
-        """Local follow creates a pending FollowRequest2 until the followee accepts."""
+        """Local follow creates a pending FollowRequest until the followee accepts."""
         self.client.login(username="user1", password="password1")
         url = f"/api/authors/{self.author1.id}/following/{self.author2.fqid}"
         response = self.client.put(url)
         self.assertEqual(response.status_code, 200)
 
-        fr = FollowRequest2.objects.filter(
-            requester_fqid=self.author1.fqid,
-            requestee_fqid=self.author2.fqid,
+        fr = FollowRequest.objects.filter(
+            requester=self.author1,
+            target=self.author2,
         ).first()
         self.assertIsNotNone(fr)
         self.assertFalse(
@@ -110,10 +111,17 @@ class FollowingAPITest(TestCase):
         response = self.client.post(inbox_url, {"type": "follow"}, format="json")
         self.assertEqual(response.status_code, 401)
 
-    def test_inbox_allows_owner_session_auth(self):
-        self.client.login(username="user1", password="password1")
+    def test_inbox_rejects_unknown_type_with_node_basic_auth(self):
+        node = Node.objects.create(host="http://inbox-follow-spec.test/api/", username="inbox-node")
+        node.set_password("inbox-secret")
+        token = base64.b64encode(b"inbox-node:inbox-secret").decode()
         inbox_url = f"/api/authors/{self.author1.id}/inbox"
-        response = self.client.post(inbox_url, {"type": "unknown-type"}, format="json")
+        response = self.client.post(
+            inbox_url,
+            {"type": "unknown-type"},
+            format="json",
+            HTTP_AUTHORIZATION=f"Basic {token}",
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_handle_inbox_follow_accepts_actor_string(self):

@@ -1,12 +1,16 @@
 /**
- * Comments and likes UI for entry detail page.
- * Supports nested replies, liking comments at any depth.
+ * Comments and likes for entry detail (flat comments only; spec-aligned with author-scoped like API).
+ * — POST /api/authors/{current}/commented with { type, entry, comment, contentType }
+ * — POST/DELETE /api/authors/{current}/like with { object: entry or comment FQID }
  */
 (function() {
   const API_BASE = window.ENTRY_DETAIL_CONFIG?.apiBase || '';
-  const ENTRY_FQID = window.ENTRY_DETAIL_CONFIG?.entryFqid || '';
   const AUTHOR_ID = window.ENTRY_DETAIL_CONFIG?.authorId || '';
   const ENTRY_UUID = window.ENTRY_DETAIL_CONFIG?.entryUuid || '';
+  const ENTRY_FQID = (window.ENTRY_DETAIL_CONFIG?.entryFqid || '').trim()
+    || (API_BASE && AUTHOR_ID && ENTRY_UUID
+      ? `${API_BASE}/api/authors/${AUTHOR_ID}/entries/${ENTRY_UUID}`
+      : '');
   const CURRENT_AUTHOR_ID = window.ENTRY_DETAIL_CONFIG?.currentAuthorId || null;
   const CAN_DELETE_COMMENTS = window.ENTRY_DETAIL_CONFIG?.canDeleteComments || false;
 
@@ -26,7 +30,7 @@
   }
 
   async function fetchComments() {
-    const url = `${API_BASE}/api/authors/${AUTHOR_ID}/entries/${ENTRY_UUID}/comments?nested=1`;
+    const url = `${API_BASE}/api/authors/${AUTHOR_ID}/entries/${ENTRY_UUID}/comments`;
     const res = await fetch(url, { credentials: 'same-origin' });
     if (res.status === 403) return { count: 0, src: [], forbidden: true };
     if (!res.ok) throw new Error('Failed to load comments');
@@ -37,18 +41,19 @@
     }
   }
 
-  async function postComment(text, contentType, parentFqid) {
+  async function postComment(text, contentType) {
     if (!CURRENT_AUTHOR_ID) throw new Error('Sign in to comment');
     const t = String(text || '').trim();
     if (!t) throw new Error('Comment cannot be empty');
     if (t.length > 2000) throw new Error('Comment is too long');
+    if (!ENTRY_FQID) throw new Error('Entry is not available for commenting');
     const url = `${API_BASE}/api/authors/${CURRENT_AUTHOR_ID}/commented`;
-    const body = { type: 'comment', comment: t, contentType: contentType || 'text/plain' };
-    if (parentFqid) {
-      body.parent = parentFqid;
-    } else {
-      body.entry = ENTRY_FQID;
-    }
+    const body = {
+      type: 'comment',
+      comment: t,
+      contentType: contentType || 'text/plain',
+      entry: ENTRY_FQID,
+    };
     const res = await fetch(url, fetchOptions('POST', body));
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -82,7 +87,8 @@
 
   async function unlikeEntry() {
     if (!CURRENT_AUTHOR_ID) throw new Error('Sign in to unlike');
-    const url = `${API_BASE}/api/authors/${CURRENT_AUTHOR_ID}/like`;
+    const q = `?object=${encodeURIComponent(ENTRY_FQID)}`;
+    const url = `${API_BASE}/api/authors/${CURRENT_AUTHOR_ID}/like${q}`;
     const res = await fetch(url, fetchOptions('DELETE', { object: ENTRY_FQID }));
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -93,7 +99,8 @@
 
   async function unlikeComment(commentFqid) {
     if (!CURRENT_AUTHOR_ID) throw new Error('Sign in to unlike');
-    const url = `${API_BASE}/api/authors/${CURRENT_AUTHOR_ID}/like`;
+    const q = `?object=${encodeURIComponent(commentFqid)}`;
+    const url = `${API_BASE}/api/authors/${CURRENT_AUTHOR_ID}/like${q}`;
     const res = await fetch(url, fetchOptions('DELETE', { object: commentFqid }));
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -159,28 +166,13 @@
     return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  /** Build tree from flat list. Returns array of { comment, replies: [...] } */
-  function buildTree(flat) {
+  function sortCommentsNewestFirst(flat) {
     if (!Array.isArray(flat)) return [];
-    const byId = {};
-    flat.forEach(c => {
-      if (c && c.id) byId[c.id] = { comment: c, replies: [] };
+    return flat.filter(c => c && c.id).slice().sort((a, b) => {
+      const ta = new Date(a.published || 0).getTime();
+      const tb = new Date(b.published || 0).getTime();
+      return tb - ta;
     });
-    const roots = [];
-    flat.forEach(c => {
-      if (!c || !c.id) return;
-      const node = byId[c.id];
-      if (!node) return;
-      if (c.parent && byId[c.parent]) {
-        byId[c.parent].replies.push(node);
-      } else {
-        roots.push(node);
-      }
-    });
-    const sortByDate = (a, b) => (new Date(b.comment.published) || 0) - (new Date(a.comment.published) || 0);
-    roots.sort(sortByDate);
-    roots.forEach(r => (r.replies || []).sort((a, b) => (new Date(a.comment.published) || 0) - (new Date(b.comment.published) || 0)));
-    return roots;
   }
 
   function commentHasLiked(c) {
@@ -192,33 +184,15 @@
     });
   }
 
-  function renderCommentNode(node, depth) {
-    if (!node || !node.comment) return '';
-    const c = node.comment;
+  function renderComment(c) {
     const cId = safeAttr(c.id);
     const likeCount = (c.likes && (c.likes.count ?? c.likes.length)) || 0;
     const canLike = !!CURRENT_AUTHOR_ID;
     const hasLiked = commentHasLiked(c);
-    const canReply = !!CURRENT_AUTHOR_ID;
-    const depthClass = depth > 0 ? ' comment-item-reply' : '';
-    const indentStyle = depth > 0 ? ` style="margin-left: ${Math.min(Math.max(0, depth) * 20, 80)}px;"` : '';
-    let repliesHtml = '';
-    (node.replies || []).forEach(r => {
-      repliesHtml += renderCommentNode(r, depth + 1);
-    });
     const likedClass = hasLiked ? ' is-liked' : '';
     const likeTitle = hasLiked ? 'Unlike' : 'Like';
-    const replyFormHtml = canReply ? `
-      <div class="comment-reply-form" data-parent-fqid="${cId}" style="display:none;">
-        <textarea class="comment-input comment-reply-input" rows="2" placeholder="Write a reply..." maxlength="2000"></textarea>
-        <div class="comment-reply-actions">
-          <button type="button" class="btn btn-primary btn-sm comment-reply-submit">Reply</button>
-          <button type="button" class="btn btn-secondary btn-sm comment-reply-cancel">Cancel</button>
-        </div>
-      </div>
-    ` : '';
     return `
-      <div class="comment-item${depthClass}" data-comment-id="${cId}"${indentStyle}>
+      <div class="comment-item" data-comment-id="${cId}">
         <div class="comment-header">
           <span class="comment-author">${escapeHtml(authorDisplay(c.author))}</span>
           <span class="comment-date">${escapeHtml(formatDate(c.published))}</span>
@@ -231,11 +205,8 @@
             </svg>
             <span class="comment-like-count">${Math.max(0, parseInt(likeCount, 10) || 0)}</span>
           </button>
-          ${canReply ? `<button type="button" class="comment-reply-btn" data-parent-fqid="${cId}">Reply</button>` : ''}
           ${CAN_DELETE_COMMENTS ? `<button type="button" class="comment-delete-btn" data-comment-fqid="${cId}" title="Delete comment">Delete</button>` : ''}
         </div>
-        ${replyFormHtml}
-        ${repliesHtml ? `<div class="comment-replies">${repliesHtml}</div>` : ''}
       </div>
     `;
   }
@@ -257,108 +228,60 @@
       container.innerHTML = '<p class="comments-empty">No comments yet. Be the first to comment!</p>';
       return;
     }
-    const tree = buildTree(src);
-    container.innerHTML = tree.map(n => renderCommentNode(n, 0)).filter(Boolean).join('');
+    const ordered = sortCommentsNewestFirst(src);
+    container.innerHTML = ordered.map(renderComment).join('');
   }
 
   async function handleCommentClick(e) {
-      const likeBtn = e.target.closest('.comment-like-btn:not([disabled])');
-      if (likeBtn) {
-        const fqid = likeBtn.dataset.commentFqid;
-        if (!fqid) return;
-        const hasLiked = likeBtn.dataset.hasLiked === 'true';
-        likeBtn.disabled = true;
-        try {
-          if (hasLiked) {
-            await unlikeComment(fqid);
-          } else {
-            await likeComment(fqid);
-          }
-          loadComments();
-        } catch (err) {
-          alert(err.message || (hasLiked ? 'Could not unlike' : 'Could not like'));
-        } finally {
-          likeBtn.disabled = false;
+    const likeBtn = e.target.closest('.comment-like-btn:not([disabled])');
+    if (likeBtn) {
+      const fqid = likeBtn.dataset.commentFqid;
+      if (!fqid) return;
+      const hasLiked = likeBtn.dataset.hasLiked === 'true';
+      likeBtn.disabled = true;
+      try {
+        if (hasLiked) {
+          await unlikeComment(fqid);
+        } else {
+          await likeComment(fqid);
         }
-        return;
+        loadComments();
+      } catch (err) {
+        alert(err.message || (hasLiked ? 'Could not unlike' : 'Could not like'));
+      } finally {
+        likeBtn.disabled = false;
       }
-      const replyBtn = e.target.closest('.comment-reply-btn');
-      if (replyBtn) {
-        const item = replyBtn.closest('.comment-item');
-        const form = item && item.querySelector('.comment-reply-form');
-        document.querySelectorAll('.comment-reply-form').forEach(f => { f.style.display = 'none'; });
-        if (form) form.style.display = 'block';
-        const input = form && form.querySelector('.comment-reply-input');
-        if (input) input.focus();
-        return;
-      }
-      const cancelBtn = e.target.closest('.comment-reply-cancel');
-      if (cancelBtn) {
-        const form = cancelBtn.closest('.comment-reply-form');
-        if (form) {
-          form.style.display = 'none';
-          const input = form.querySelector('.comment-reply-input');
-          if (input) input.value = '';
+      return;
+    }
+    const deleteBtn = e.target.closest('.comment-delete-btn:not([disabled])');
+    if (deleteBtn && CAN_DELETE_COMMENTS && !deleting) {
+      const fqid = deleteBtn.dataset.commentFqid;
+      if (!fqid) return;
+      const item = deleteBtn.closest('.comment-item');
+      if (!item) return;
+      deleting = true;
+      deleteBtn.disabled = true;
+      item.style.opacity = '0.5';
+      item.style.pointerEvents = 'none';
+      try {
+        await deleteComment(fqid);
+        item.remove();
+        const commentsContainer = document.getElementById('comments-list');
+        const remaining = commentsContainer ? commentsContainer.querySelectorAll('.comment-item').length : 0;
+        const countEl = document.getElementById('comments-count');
+        if (countEl) countEl.textContent = remaining + ' total';
+        if (commentsContainer && remaining === 0) {
+          commentsContainer.innerHTML = '<p class="comments-empty">No comments yet. Be the first to comment!</p>';
         }
-        return;
+      } catch (err) {
+        item.style.opacity = '';
+        item.style.pointerEvents = '';
+        deleteBtn.disabled = false;
+        alert(err.message || 'Could not delete');
+      } finally {
+        deleting = false;
       }
-      const submitBtn = e.target.closest('.comment-reply-submit');
-      if (submitBtn) {
-        if (submitting) return;
-        const form = submitBtn.closest('.comment-reply-form');
-        const parentFqid = form && form.dataset.parentFqid;
-        const input = form && form.querySelector('.comment-reply-input');
-        const text = (input && input.value || '').trim();
-        if (!text || !parentFqid) return;
-        if (text.length > 2000) {
-          alert('Reply is too long (max 2000 characters)');
-          return;
-        }
-        submitting = true;
-        submitBtn.disabled = true;
-        try {
-          await postComment(text, 'text/plain', parentFqid);
-          if (input) input.value = '';
-          if (form) form.style.display = 'none';
-          loadComments();
-        } catch (err) {
-          alert(err.message || 'Could not post reply');
-        } finally {
-          submitting = false;
-          submitBtn.disabled = false;
-        }
-        return;
-      }
-      const deleteBtn = e.target.closest('.comment-delete-btn:not([disabled])');
-      if (deleteBtn && CAN_DELETE_COMMENTS && !deleting) {
-        const fqid = deleteBtn.dataset.commentFqid;
-        if (!fqid) return;
-        const item = deleteBtn.closest('.comment-item');
-        if (!item) return;
-        deleting = true;
-        deleteBtn.disabled = true;
-        item.style.opacity = '0.5';
-        item.style.pointerEvents = 'none';
-        try {
-          await deleteComment(fqid);
-          item.remove();
-          const commentsContainer = document.getElementById('comments-list');
-          const remaining = commentsContainer ? commentsContainer.querySelectorAll('.comment-item').length : 0;
-          const countEl = document.getElementById('comments-count');
-          if (countEl) countEl.textContent = remaining + ' total';
-          if (commentsContainer && remaining === 0) {
-            commentsContainer.innerHTML = '<p class="comments-empty">No comments yet. Be the first to comment!</p>';
-          }
-        } catch (err) {
-          item.style.opacity = '';
-          item.style.pointerEvents = '';
-          deleteBtn.disabled = false;
-          alert(err.message || 'Could not delete');
-        } finally {
-          deleting = false;
-        }
-        return;
-      }
+    }
   }
 
   async function loadComments(silent) {

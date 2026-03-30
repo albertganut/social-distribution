@@ -28,16 +28,24 @@ class AuthorAdmin(admin.ModelAdmin):
     actions = [approve_authors]
 
 
-admin.site.register(Follow)
-admin.site.register(Comment)
+
+@admin.register(Like)
+class LikeAdmin(admin.ModelAdmin):
+    list_display = ("author", "object_fqid", "published")
+    search_fields = ("author__username", "object_fqid")
 
 
-# Register FollowRequest
+@admin.register(Comment)
+class CommentAdmin(admin.ModelAdmin):
+    list_display = ("author", "entry", "published")
+    search_fields = ("author__username", "comment")
+
+
 class FollowRequestAdmin(admin.ModelAdmin):
     form = FollowRequestAdminForm
     list_display = ('requester', 'target', 'created_at')
 
 
+admin.site.register(Follow)
 admin.site.register(FollowRequest, FollowRequestAdmin)
 admin.site.register(Node)
-admin.site.register(Like)
