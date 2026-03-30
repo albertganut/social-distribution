@@ -9,7 +9,7 @@ from rest_framework.test import APIClient
 from django.contrib.auth.models import User
 
 from app.models import Author, Entry, Comment, Like, Follow
-from app.api_views import handle_inbox_comment
+from app.api_views import handle_inbox_comment, handle_inbox_unlike
 
 API_HOST = "http://testserver/api/"
 
@@ -433,6 +433,42 @@ class LikesAPITestCase(TestCase):
         self.assertEqual(payload.get("type"), "unlike")
         self.assertEqual(payload.get("id"), like_id)
         self.assertEqual(payload.get("object"), entry.fqid)
+        self.assertEqual(payload.get("actor"), f"http://testserver/api/authors/{self.author.id}")
+        self.assertIn("removed their like", payload.get("summary", ""))
+
+    def test_inbox_unlike_by_object_and_string_actor_removes_like(self):
+        """Zooper-style unlike: no like `id`, string `actor`, `object` = entry FQID."""
+        rf = RequestFactory()
+        request = rf.post("/api/authors/x/inbox")
+        like_id = f"http://testserver/api/authors/{self.author.id}/liked/{uuid.uuid4()}"
+        Like.objects.create(
+            author=self.author,
+            object_fqid=self.entry_fqid,
+            fqid=like_id,
+        )
+        handle_inbox_unlike(
+            self.author,
+            {
+                "type": "unlike",
+                "actor": self.author.fqid,
+                "author": {"id": self.author.fqid, "host": self.author.host},
+                "object": self.entry_fqid,
+            },
+            request,
+        )
+        self.assertEqual(Like.objects.filter(object_fqid=self.entry_fqid).count(), 0)
+
+    def test_inbox_unlike_by_like_fqid_id_still_works(self):
+        rf = RequestFactory()
+        request = rf.post("/api/authors/x/inbox")
+        like_id = f"http://testserver/api/authors/{self.author.id}/liked/{uuid.uuid4()}"
+        Like.objects.create(
+            author=self.author,
+            object_fqid=self.entry_fqid,
+            fqid=like_id,
+        )
+        handle_inbox_unlike(self.author, {"type": "unlike", "id": like_id}, request)
+        self.assertEqual(Like.objects.count(), 0)
 
 
 class LikesVisibilityAPITestCase(TestCase):
