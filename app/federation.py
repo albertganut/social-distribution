@@ -17,15 +17,7 @@ logger = logging.getLogger(__name__)
 def _normalize_host(url_or_fqid: str) -> str:
     """Normalize URL to API base (e.g. https://node.com/api/)."""
     parsed = urlparse(url_or_fqid)
-    base = f"{parsed.scheme}://{parsed.netloc}"
-    if not base.endswith("/"):
-        base += "/"
-    if "/api/" not in base and "/api" not in (parsed.path or ""):
-        base = base.rstrip("/") + "/api/"
-    elif not base.endswith("/"):
-        base += "/"
-    return base
-
+    return f"{parsed.scheme}://{parsed.netloc}/api/"
 
 def _extract_author_id_from_fqid(author_fqid: str):
     """Extract author identifier from /authors/{id} style path."""

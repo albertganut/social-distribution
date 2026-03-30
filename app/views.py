@@ -652,9 +652,9 @@ def admin_authors_view(request):
                     'is_approved': True
                 }
             )
-            
+
             messages.success(request, f"Successfully found remote author: {author_obj.display_name}")
-            
+
             # Trigger the follow action automatically using existing serializers
             if current_author:
                 if not current_author.fqid:
@@ -665,7 +665,7 @@ def admin_authors_view(request):
                     serialize_author(current_author, request),
                     serialize_author(author_obj, request)
                 )
-                
+
                 node_base = _normalize_host(author_obj.host)
                 node = Node.objects.filter(host=node_base).first()
                 
@@ -683,7 +683,7 @@ def admin_authors_view(request):
                     else:
                         messages.error(request, "Found author, but failed to send follow request to their inbox.")
                 else:
-                    messages.error(request, "Node credentials not found to send request.")
+                    messages.error(request, "Node not found in database by host")
         else:
             messages.error(request, "Could not fetch author from that URL. Verify the FQID and Node connection.")
             
