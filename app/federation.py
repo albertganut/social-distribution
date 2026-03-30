@@ -79,6 +79,9 @@ def post_to_remote_inbox(node: Node, inbox_url: str, payload: dict) -> bool:
             auth=(node.username, password),
             timeout=timeout,
         )
+        
+        logger.warning(f"Sent a post to inbox {inbox_url} with payload         {payload}        with auth of user {node.username} and password{password}")
+
         if response.status_code in (200, 201):
             return True
         logger.warning(

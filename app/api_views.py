@@ -1480,6 +1480,8 @@ def inbox(request, author_serial):
     if not isinstance(data, dict):
         return JsonResponse({"error": "Invalid request body"}, status=400)
 
+    logger.warning(f"Recieved a post to inbox {request.get_full_path} with payload         {data}          \n\n\n")
+    
     item_type = data.get("type")
     if not item_type:
         return JsonResponse({"error": "Missing type field"}, status=400)
