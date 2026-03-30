@@ -33,6 +33,35 @@ IMAGE_CONTENT_TYPES = {
     Entry.APP_BASE64: "application/base64",
 }
 
+def _normalize_base64_content(raw_content):
+    """
+    Normalize an image "content" field to base64-only.
+
+    Accepts either:
+      - "<base64...>"
+      - "data:image/png;base64,<base64...>"
+
+    Returns base64-only with all whitespace/newlines removed.
+    """
+    if raw_content is None:
+        return ""
+    if not isinstance(raw_content, str):
+        return raw_content
+
+    s = raw_content.strip()
+    if not s:
+        return s
+
+    lower = s.lower()
+    if lower.startswith("data:") and "," in s:
+        comma_idx = s.find(",")
+        prefix = lower[:comma_idx]
+        if "base64" in prefix:
+            s = s[comma_idx + 1 :]
+
+    # base64 shouldnt contain whitespace; remove it to be tolerant of formatting.
+    return "".join(s.split())
+
 def get_author_fqid(author, request):
     """Get FQID for an author"""
     if author.fqid:
@@ -307,7 +336,7 @@ def serialize_entry(entry, request, for_remote=False):
     }
 
     if entry.is_image_entry and entry.content:
-        data["content"] = entry.content
+        data["content"] = _normalize_base64_content(entry.content)
     elif has_primary_image:
         try:
             with entry.image_upload.open("rb") as f:
@@ -325,7 +354,7 @@ def serialize_entry(entry, request, for_remote=False):
             if ei.image_data and ei.image_content_type:
                 extra_images.append({
                     "contentType": ei.image_content_type,
-                    "content": ei.image_data,
+                    "content": _normalize_base64_content(ei.image_data),
                 })
             elif ei.image:
                 try:
@@ -2990,11 +3019,13 @@ def entry_detail(request, author_serial, entry_serial):
                 return JsonResponse({"error": f"Invalid contentType. Must be one of: {valid_content_types}"}, status=400)
         
         effective_ct = data.get("contentType", entry.content_type)
-        raw_content = data.get("content", entry.content)
+        raw_content = data.get("content", entry.content) or ""
 
+        normalized_content = raw_content
         if effective_ct in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and raw_content:
+            normalized_content = _normalize_base64_content(raw_content)
             try:
-                base64.b64decode(raw_content, validate=True)
+                base64.b64decode(normalized_content, validate=True)
             except Exception:
                 return JsonResponse({"error": "Invalid base64 content for image entry"}, status=400)
 
@@ -3003,7 +3034,14 @@ def entry_detail(request, author_serial, entry_serial):
         if "description" in data:
             entry.description = data["description"]
         if "content" in data:
-            entry.content = data["content"]
+            entry.content = (
+                normalized_content
+                if effective_ct in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG)
+                else data["content"]
+            )
+        elif effective_ct in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and raw_content and entry.content != normalized_content:
+            # Normalize existing stored content if its still a full data URI.
+            entry.content = normalized_content
         if "contentType" in data:
             entry.content_type = data["contentType"]
         if "visibility" in data:
@@ -3237,11 +3275,20 @@ def author_entries(request, author_serial):
         if visibility not in valid_visibilities:
             return JsonResponse({"error": f"Invalid visibility. Must be one of: {valid_visibilities}"}, status=400)
 
+        raw_content = data.get("content", "") or ""
+        content_to_store = raw_content
+        if content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and raw_content:
+            content_to_store = _normalize_base64_content(raw_content)
+            try:
+                base64.b64decode(content_to_store, validate=True)
+            except Exception:
+                return JsonResponse({"error": "Invalid base64 content for image entry"}, status=400)
+
         entry = Entry.objects.create(
             author=author,
             title=data.get("title", ""),
             description=data.get("description", ""),
-            content=data.get("content", ""),
+            content=content_to_store,
             content_type=content_type,
             visibility=visibility,
         )
@@ -3283,7 +3330,7 @@ def entry_as_image(request, author_serial, entry_serial):
 
     if entry.content:
         try:
-            image_bytes = base64.b64decode(entry.content)
+            image_bytes = base64.b64decode(_normalize_base64_content(entry.content))
         except Exception:
             return JsonResponse({"error": "Unable to decode entry"}, status=404)
         return HttpResponse(image_bytes, content_type=IMAGE_CONTENT_TYPES[entry.content_type])
@@ -3331,7 +3378,7 @@ def entry_as_image_by_fqid(request, entry_fqid):
     
     if entry.content:
         try:
-            image_bytes = base64.b64decode(entry.content)
+            image_bytes = base64.b64decode(_normalize_base64_content(entry.content))
         except Exception:
             return JsonResponse({"error": "Unable to decode entry"}, status=404)
         return HttpResponse(image_bytes, content_type=IMAGE_CONTENT_TYPES[entry.content_type])

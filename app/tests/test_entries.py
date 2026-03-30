@@ -117,6 +117,21 @@ class EntriesAPITestCase(TestCase):
         self.assertEqual(self.public_entry.content_type, "image/png;base64")
         self.assertEqual(self.public_entry.content, b64_str)
 
+    def test_put_entry_image_data_uri_strips_prefix(self):
+        self.client.login(username="author", password="pass")
+        url = f"/api/authors/{self.user_author.author.id}/entries/{self.public_entry.uuid}/"
+        b64_str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9p8f9x0AAAAASUVORK5CYII="
+        data_uri = f"data:image/png;base64,{b64_str}"
+        payload = {
+            "contentType": "image/png;base64",
+            "content": data_uri,
+        }
+        response = self.client.put(url, data=json.dumps(payload), content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.public_entry.refresh_from_db()
+        self.assertEqual(self.public_entry.content_type, "image/png;base64")
+        self.assertEqual(self.public_entry.content, b64_str)
+
     def test_put_entry_image_invalid_base64_returns_400(self):
         self.client.login(username="author", password="pass")
         url = f"/api/authors/{self.user_author.author.id}/entries/{self.public_entry.uuid}/"
@@ -272,6 +287,30 @@ class EntriesAPITestCase(TestCase):
         self.assertTrue(
             Entry.objects.filter(title="New Entry", author=self.user_author.author).exists()
         )
+
+    def test_post_create_entry_image_data_uri_strips_prefix(self):
+        self.client.login(username="author", password="pass")
+
+        url = f"/api/authors/{self.user_author.author.id}/entries/"
+        b64_str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9p8f9x0AAAAASUVORK5CYII="
+        data_uri = f"data:image/png;base64,{b64_str}"
+        payload = {
+            "title": "New Image Entry",
+            "contentType": "image/png;base64",
+            "content": data_uri,
+            "visibility": "PUBLIC",
+        }
+
+        response = self.client.post(
+            url,
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        entry = Entry.objects.get(title="New Image Entry", author=self.user_author.author)
+        self.assertEqual(entry.content_type, "image/png;base64")
+        self.assertEqual(entry.content, b64_str)
 
     def test_post_create_entry_as_non_author_forbidden(self):
         self.client.login(username="friend", password="pass")

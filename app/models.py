@@ -92,7 +92,14 @@ class Entry(models.Model):
     def display_image_src(self):
         """Returns data URI for base64 images, or legacy file URL for old entries."""
         if self.is_image_entry and self.content:
-            return f"data:{self.content_type},{self.content}"
+            s = (self.content or "").strip()
+            if isinstance(s, str) and s.lower().startswith("data:") and "," in s:
+                comma_idx = s.find(",")
+                prefix = s[:comma_idx].lower()
+                if "base64" in prefix:
+                    s = s[comma_idx + 1 :]
+            content = "".join((s or "").split())
+            return f"data:{self.content_type},{content}"
         if self.image_upload:
             return self.image_upload.url
         return ""
@@ -116,7 +123,14 @@ class EntryImage(models.Model):
     def display_image_src(self):
         """Returns data URI or legacy file URL."""
         if self.image_data and self.image_content_type:
-            return f"data:{self.image_content_type},{self.image_data}"
+            s = (self.image_data or "").strip()
+            if isinstance(s, str) and s.lower().startswith("data:") and "," in s:
+                comma_idx = s.find(",")
+                prefix = s[:comma_idx].lower()
+                if "base64" in prefix:
+                    s = s[comma_idx + 1 :]
+            content = "".join((s or "").split())
+            return f"data:{self.image_content_type},{content}"
         if self.image:
             return self.image.url
         return ""
