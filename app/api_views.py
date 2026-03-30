@@ -13,7 +13,7 @@ from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from .models import Author, Entry, Comment, Like, Follow, FollowRequest
 from urllib.parse import unquote
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, authentication_classes
 from drf_yasg.utils import swagger_auto_schema
 from drf_yasg import openapi
 from app.federation import (
@@ -255,7 +255,7 @@ def serialize_like(like, request):
 
 
 def serialize_comment(comment, request, include_likes=True):
-    """Serialize comment to API format with optional nested likes."""
+    """Serialize comment to API format with optional embedded likes collection."""
     base_url = get_base_url(request)
 
     author_obj = serialize_author(comment.author, request)
@@ -268,12 +268,12 @@ def serialize_comment(comment, request, include_likes=True):
         "contentType": comment.contentType,
         "published": comment.published.isoformat(),
         "id": comment.fqid,
-        "entry": comment.entry.fqid,
+        "entry": get_entry_fqid(comment.entry, request),
         "web": entry_web,
     }
 
-    #if include_likes:
-        #result["likes"] = _build_likes_response(comment.id, request, page=1, size=50)
+    if include_likes and comment.fqid:
+        result["likes"] = _build_likes_response(comment.fqid, request, page=1, size=50)
     return result
 
 def get_requesting_author(request):
@@ -295,9 +295,8 @@ def can_access_friends_only_comments(requester, entry, comments_qs, request):
     entry_fqid = entry.author.fqid or get_author_fqid(entry.author, request)
     if are_friends(entry_fqid, req_fqid):
         return True
-    if requester.id in set(comments_qs.values_list('author_id', flat=True)):
-        return True
-    if req_fqid in set(c for c in comments_qs.values_list('author_fqid', flat=True) if c):
+    # Comment.author FK uses to_field='fqid'; DB column is author_id but stores author FQID strings
+    if req_fqid in set(comments_qs.values_list("author_id", flat=True)):
         return True
     return False
 
@@ -395,69 +394,6 @@ def _author_fqid_from_entry_object_fqid(object_fqid):
         return None
 
 
-def _target_author_fqids_for_existing_like(existing, request):
-    """Authors whose inboxes should receive an unlike (same set as like fanout targets)."""
-    object_fqid = existing.object or ""
-    comment = existing.object_comment_ref
-    entry = existing.object_entry_ref
-    target_author_fqids = set()
-    if comment is None:
-        comment = Comment.objects.filter(id=object_fqid).first()
-    if comment:
-        target_author = Author.objects.filter(id=comment.author_id).first() if comment.author_id else None
-        if not target_author and comment.author_fqid:
-            aid = _extract_uuid_from_fqid(comment.author_fqid, {"authors"})
-            if aid:
-                target_author = Author.objects.filter(id=aid).first()
-        if target_author:
-            target_author_fqids.add(get_author_fqid(target_author, request))
-        elif comment.author_fqid:
-            target_author_fqids.add(comment.author_fqid)
-        if comment.entry_local and comment.entry_local.author:
-            target_author_fqids.add(get_author_fqid(comment.entry_local.author, request))
-    elif entry:
-        target_author_fqids.add(get_author_fqid(entry.author, request))
-    else:
-        entry = _resolve_entry_from_fqid(object_fqid, request)
-        if entry:
-            target_author_fqids.add(get_author_fqid(entry.author, request))
-        else:
-            derived = _author_fqid_from_entry_object_fqid(object_fqid)
-            if derived:
-                target_author_fqids.add(derived)
-    return target_author_fqids
-
-
-def _fanout_unlike_to_recipients(unlike_obj, recipient_author_fqids, request):
-    """Best-effort delivery of unlike to local/remote recipient inboxes (mirrors like fanout)."""
-    if not recipient_author_fqids:
-        return
-    for recipient_fqid in recipient_author_fqids:
-        if not recipient_fqid:
-            continue
-        try:
-            local_recipient = Author.objects.filter(fqid=recipient_fqid).first()
-            if local_recipient:
-                handle_inbox_unlike(local_recipient, unlike_obj, request)
-                continue
-            parsed = urlparse(str(recipient_fqid))
-            if not parsed.scheme or not parsed.netloc:
-                logger.warning("Skipping unlike fanout for malformed recipient FQID: %s", recipient_fqid)
-                continue
-            remote_author_id = _extract_author_id_from_fqid(recipient_fqid)
-            if not remote_author_id:
-                logger.warning("Skipping unlike fanout; cannot parse author id from %s", recipient_fqid)
-                continue
-            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
-            if not node:
-                logger.warning("Skipping unlike fanout; no node configured for %s", recipient_fqid)
-                continue
-            inbox_url = f"{parsed.scheme}://{parsed.netloc}/api/authors/{remote_author_id}/inbox"
-            post_to_remote_inbox(node, inbox_url, unlike_obj)
-        except Exception:
-            logger.exception("Unexpected unlike fanout error for recipient %s", recipient_fqid)
-
-
 def _collect_like_recipient_fqids(target_author_fqids):
     """
     Build recipient set for a like:
@@ -541,6 +477,50 @@ def handle_inbox_comment(author, comment_obj, request):
         contentType=comment_obj.get("contentType", Comment.TEXT_PLAIN),
         published=published_dt,
     )
+
+
+def handle_inbox_delete(author, data, request):
+    """
+    Inbound federated comment deletion. Inbox owner must be the entry author;
+    actor must match the comment author FQID.
+    """
+    obj_fqid = (data.get("object") or "").strip().rstrip("/")
+    actor_obj = data.get("actor", {})
+    actor_fqid = actor_obj.get("id") if isinstance(actor_obj, dict) else None
+    if not obj_fqid or not actor_fqid:
+        logger.warning("handle_inbox_delete: missing object or actor.id")
+        return
+    comment = Comment.objects.filter(fqid=obj_fqid).first()
+    if not comment:
+        return
+    if comment.entry.author_id != author.id:
+        return
+    if comment.author.fqid != actor_fqid:
+        return
+    Like.objects.filter(object_fqid=comment.fqid).delete()
+    comment.delete()
+
+
+def forward_comment_delete_to_inbox(comment, request):
+    """POST type=delete to entry author's inbox (local or remote)."""
+    entry_author = comment.entry.author
+    delete_payload = {
+        "type": "delete",
+        "actor": serialize_author(comment.author, request),
+        "object": comment.fqid,
+    }
+    if entry_author.is_local:
+        handle_inbox_delete(entry_author, delete_payload, request)
+        return
+    if not entry_author.fqid:
+        logger.warning("forward_comment_delete_to_inbox: remote entry author has no fqid")
+        return
+    parsed = urlparse(entry_author.fqid)
+    node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+    inbox_url = f"{entry_author.fqid.rstrip('/')}/inbox"
+    if node:
+        post_to_remote_inbox(node, inbox_url, delete_payload)
+
 
 def handle_inbox_entry(recipient_author, entry_obj, request):
     """
@@ -747,11 +727,10 @@ def create_like(request, author_serial):
     if requesting_author != author:
         return JsonResponse({"error": "Forbidden"}, status=403)
 
-    data = request.data
-    if not isinstance(data, dict):
-        return JsonResponse({"error": "Invalid request body"}, status=400)
-
-    object_fqid = (data.get("object") or "").strip()
+    data = request.data if isinstance(request.data, dict) else {}
+    object_fqid = (data.get("object") or "").strip().rstrip("/")
+    if not object_fqid:
+        object_fqid = unquote((request.GET.get("object") or "").strip()).rstrip("/")
     if not object_fqid:
         return JsonResponse({"error": "object field is required"}, status=400)
 
@@ -761,7 +740,10 @@ def create_like(request, author_serial):
             object_fqid=object_fqid
         ).first()
         if not like:
-            return JsonResponse({"error": "Like not found"}, status=404)
+            return JsonResponse({"message": "Like removed"}, status=200)
+        target = like_activity_target_author(object_fqid, request)
+        if like.fqid:
+            forward_unlike_inbox(target, requesting_author, like.fqid, object_fqid, request)
         like.delete()
         return JsonResponse({"message": "Like removed"}, status=200)
 
@@ -813,11 +795,12 @@ def create_like(request, author_serial):
         if target_author != requesting_author:
             if target_author.is_local:
                 handle_inbox_like(target_author, like_payload, request)
-            else:
+            elif target_author.fqid:
                 parsed = urlparse(target_author.fqid)
                 node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
                 inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
-                post_to_remote_inbox(node, inbox_url, like_payload)
+                if node:
+                    post_to_remote_inbox(node, inbox_url, like_payload)
 
         return JsonResponse(serialize_like(like, request), status=201)
 
@@ -879,32 +862,53 @@ def handle_inbox_like(author, like_obj, request):
 
 
 def handle_inbox_unlike(_author, unlike_obj, _request):
-    """Remove a like previously received via inbox (cross-node unlike)."""
-    like_id = unlike_obj.get("id")
-    if not like_id:
+    """Remove a like previously received via inbox (cross-node unlike). id = like FQID."""
+    like_fqid = unlike_obj.get("id")
+    if not like_fqid:
         return
-    Like.objects.filter(id=like_id).delete()
+    Like.objects.filter(fqid=like_fqid).delete()
+
+
+def like_activity_target_author(object_fqid, request):
+    """Author whose inbox receives like/unlike for this object (same rule as create_like POST)."""
+    comment = Comment.objects.filter(fqid=object_fqid).first()
+    if comment:
+        return comment.author
+    entry = _resolve_entry_from_fqid(object_fqid, request)
+    return entry.author if entry else None
+
+
+def forward_unlike_inbox(target_author, liker_author, like_fqid, object_fqid, request):
+    """Notify target author's inbox so remote nodes remove the like row."""
+    if not target_author or not like_fqid or not liker_author:
+        return
+    if target_author.id == liker_author.id:
+        return
+    unlike_payload = {
+        "type": "unlike",
+        "id": like_fqid,
+        "object": object_fqid,
+        "author": serialize_author(liker_author, request),
+    }
+    if target_author.is_local:
+        handle_inbox_unlike(target_author, unlike_payload, request)
+        return
+    if not target_author.fqid:
+        logger.warning("forward_unlike_inbox: target author has no fqid")
+        return
+    parsed = urlparse(target_author.fqid)
+    node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+    inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
+    if node:
+        post_to_remote_inbox(node, inbox_url, unlike_payload)
 
 
 def _delete_like_and_fanout_unlike(existing, request):
-    """Remove a like and fan out unlike to the same recipients as like creation."""
-    target_author_fqids = _target_author_fqids_for_existing_like(existing, request)
-    recipients = _collect_like_recipient_fqids(target_author_fqids)
-    if isinstance(existing.author_object, dict) and existing.author_object:
-        author_obj_unlike = existing.author_object
-    elif existing.author_id:
-        la = Author.objects.filter(id=existing.author_id).first()
-        author_obj_unlike = serialize_author(la, request) if la else {"type": "author", "id": existing.author_fqid or ""}
-    else:
-        author_obj_unlike = {"type": "author", "id": existing.author_fqid or ""}
-    unlike_obj = {
-        "type": "unlike",
-        "id": existing.id,
-        "object": existing.object,
-        "author": author_obj_unlike,
-    }
+    """Remove a like and forward unlike to the same inbox target as like creation."""
+    target = like_activity_target_author(existing.object_fqid, request)
+    if existing.fqid:
+        forward_unlike_inbox(target, existing.author, existing.fqid, existing.object_fqid, request)
     existing.delete()
-    _fanout_unlike_to_recipients(unlike_obj, recipients, request)
 
 
 @swagger_auto_schema(
@@ -912,14 +916,14 @@ def _delete_like_and_fanout_unlike(existing, request):
     operation_description=(
         "Receive ActivityStreams items in an author's inbox. Used for node-to-node federation.\n\n"
         "**Authentication:** Remote nodes must use HTTP Basic Auth (node credentials). Local requests may use session.\n\n"
-        "**Accepted types:** `comment` (comment on entry), `entry` (post shared to followers), `follow` (follow request), `like` (like on entry or comment), `unlike` (remove a like by `id`).\n\n"
+        "**Accepted types:** `comment`, `entry`, `follow`, `like` / `Like`, `unlike` (remove like by like FQID `id`), `delete` (remove comment; `object`=comment FQID, `actor`=author object).\n\n"
         "**Payload format:** Varies by type. See examples. Each type has a different required structure."
     ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         required=['type'],
         properties={
-            'type': openapi.Schema(type=openapi.TYPE_STRING, description='Activity type: comment, entry, follow, like, or unlike'),
+            'type': openapi.Schema(type=openapi.TYPE_STRING, description='comment, entry, follow, like, unlike, delete'),
         },
         example={
             "type": "comment",
@@ -943,6 +947,7 @@ def _delete_like_and_fanout_unlike(existing, request):
 )
 @csrf_exempt
 @api_view(['POST'])
+@authentication_classes([])  # must be below @api_view so DRF reads it; node Basic validated in get_authenticated_node
 def inbox(request, author_serial):
     """
     POST /api/authors/{AUTHOR_SERIAL}/inbox
@@ -978,6 +983,14 @@ def inbox(request, author_serial):
     elif item_type == "comment":
         handle_inbox_comment(author, data, request)
         return JsonResponse({"message": "Comment received"}, status=200)
+
+    elif item_type in ("unlike", "Unlike"):
+        handle_inbox_unlike(author, data, request)
+        return JsonResponse({"message": "Unlike received"}, status=200)
+
+    elif item_type in ("delete", "Delete"):
+        handle_inbox_delete(author, data, request)
+        return JsonResponse({"message": "Delete processed"}, status=200)
     
     else:
         return JsonResponse({"error": f"Unknown type: {item_type}"}, status=400)
@@ -1068,8 +1081,8 @@ def get_entries_counts(request):
         result = {}
         for entry in entries:
             entry_fqid = get_entry_fqid(entry, request)
-            like_count = Like.objects.filter(object=entry_fqid).count()
-            comment_count = Comment.objects.filter(entry_local=entry).count()
+            like_count = Like.objects.filter(object_fqid=entry_fqid).count()
+            comment_count = Comment.objects.filter(entry=entry).count()
             result[str(entry.uuid)] = {'likes': like_count, 'comments': comment_count}
         for u in uuids:
             if u not in result:
@@ -1123,17 +1136,17 @@ def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded
         if entry.visibility == "DELETED":
             return JsonResponse({"error": "Entry not found"}, status=404)
         try:
-            comment_fqid = unquote(comment_fqid_encoded or '')
+            comment_fqid = unquote(comment_fqid_encoded or "").strip().rstrip("/")
         except (UnicodeDecodeError, KeyError, TypeError):
             return JsonResponse({"error": "Invalid comment ID"}, status=400)
-        comment = Comment.objects.filter(entry_local=entry, id=comment_fqid).first()
+        comment = Comment.objects.filter(entry=entry, fqid=comment_fqid).first()
         if not comment:
             return JsonResponse({"error": "Comment not found"}, status=404)
-        comments_qs = Comment.objects.filter(id=comment_fqid)
+        comments_qs = Comment.objects.filter(fqid=comment_fqid)
         if entry.visibility == "FRIENDS":
             if get_authenticated_node(request):
                 return JsonResponse({"error": "Forbidden"}, status=403)
-            requester = get_requesting_author(request)
+            requester = get_authenticated_author(request)
             if not can_access_friends_only_comments(requester, entry, comments_qs, request):
                 return JsonResponse({"error": "Forbidden"}, status=403)
         page = int(request.GET.get('page', 1))
@@ -1182,10 +1195,7 @@ def get_author_liked(request, author_serial):
         author = get_object_or_404(Author, id=author_serial)
         page = int(request.GET.get('page', 1))
         size = int(request.GET.get('size', 50))
-        author_fqid = author.fqid or get_author_fqid(author, request)
-        likes = Like.objects.filter(
-            Q(author_id=author.id) | Q(author_fqid=author_fqid)
-        ).order_by('-published')
+        likes = Like.objects.filter(author=author).order_by('-published')
         paginator = Paginator(likes, size)
         try:
             page_obj = paginator.page(page)
@@ -1229,14 +1239,13 @@ def get_single_like(request, author_serial, like_serial_encoded):
     """GET /api/authors/{AUTHOR_SERIAL}/liked/{LIKE_SERIAL}"""
     try:
         author = get_object_or_404(Author, id=author_serial)
-        like_serial = unquote(like_serial_encoded)
-        like = Like.objects.filter(id=like_serial).first()
+        like_serial = unquote(like_serial_encoded).strip().rstrip("/")
+        like = Like.objects.filter(fqid=like_serial).first()
         if not like:
-            like = Like.objects.filter(id__endswith=like_serial).first()
+            like = Like.objects.filter(fqid__endswith=like_serial).first()
         if not like:
             return JsonResponse({"error": "Like not found"}, status=404)
-        author_fqid = author.fqid or get_author_fqid(author, request)
-        if like.author_id != author.id and like.author_fqid != author_fqid:
+        if like.author.id != author.id:
             return JsonResponse({"error": "Forbidden"}, status=403)
         return JsonResponse(serialize_like(like, request))
     except Exception as e:
@@ -1252,11 +1261,10 @@ def get_single_like_by_uuid_suffix(request, author_serial, like_uuid):
     try:
         author = get_object_or_404(Author, id=author_serial)
         suffix = f"/liked/{like_uuid}"
-        like = Like.objects.filter(author_id=author.id, id__endswith=suffix).first()
+        like = Like.objects.filter(author=author, fqid__endswith=suffix).first()
         if not like:
             return JsonResponse({"error": "Like not found"}, status=404)
-        author_fqid = author.fqid or get_author_fqid(author, request)
-        if like.author_id != author.id and like.author_fqid != author_fqid:
+        if like.author.id != author.id:
             return JsonResponse({"error": "Forbidden"}, status=403)
         return JsonResponse(serialize_like(like, request))
     except Exception as e:
@@ -1287,40 +1295,30 @@ def toggle_entry_like_compat(request, author_serial, entry_serial):
             return JsonResponse({"error": "Forbidden"}, status=403)
 
     entry_fqid = entry.fqid or get_entry_fqid(entry, request)
-    liker_fqid = get_author_fqid(liker, request)
-    existing = Like.objects.filter(object=entry_fqid).filter(
-        Q(author_id=liker.id) | Q(author_fqid=liker_fqid)
-    ).first()
-    total = Like.objects.filter(object=entry_fqid).count()
+    existing = Like.objects.filter(author=liker, object_fqid=entry_fqid).first()
+    total = Like.objects.filter(object_fqid=entry_fqid).count()
 
     if existing:
         _delete_like_and_fanout_unlike(existing, request)
         return JsonResponse({"liked": False, "like_count": max(0, total - 1)})
 
-    base_url = get_base_url(request)
-    like_uuid = str(uuid.uuid4())
-    like_id = f"{base_url}/api/authors/{liker.id}/liked/{like_uuid}"
-    author_obj = serialize_author(liker, request)
-    like_obj = {
-        "type": "like",
-        "author": author_obj,
-        "published": timezone.now().isoformat(),
-        "id": like_id,
-        "object": entry_fqid,
-    }
-    target_author_fqids = {get_author_fqid(entry.author, request)}
-    recipients = _collect_like_recipient_fqids(target_author_fqids)
-    Like.objects.create(
-        id=like_id,
-        author_id=liker.id,
-        author_fqid=liker_fqid,
-        author_object=author_obj,
-        object=entry_fqid,
-        object_entry_ref=entry,
-        object_comment_ref=None,
+    like = Like.objects.create(
+        author=liker,
+        object_fqid=entry_fqid,
         published=timezone.now(),
     )
-    _fanout_like_to_recipients(like_obj, recipients, request)
+    like_payload = serialize_like(like, request)
+    like_payload["type"] = "like"
+    target_author = entry.author
+    if target_author != liker:
+        if target_author.is_local:
+            handle_inbox_like(target_author, like_payload, request)
+        elif target_author.fqid:
+            parsed = urlparse(target_author.fqid)
+            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+            inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
+            if node:
+                post_to_remote_inbox(node, inbox_url, like_payload)
     return JsonResponse({"liked": True, "like_count": total + 1})
 
 
@@ -1341,70 +1339,45 @@ def toggle_comment_like_compat(request, comment_id):
         return JsonResponse({"error": "Invalid comment ID"}, status=400)
     if not cfqid:
         return JsonResponse({"error": "Invalid comment ID"}, status=400)
-    comment = Comment.objects.filter(id=cfqid).first()
+    comment = Comment.objects.filter(fqid=cfqid.strip().rstrip("/")).first()
     if not comment:
         return JsonResponse({"error": "Comment not found"}, status=404)
-    if comment.entry_local:
-        entry = comment.entry_local
-        if entry.visibility == "DELETED":
-            return JsonResponse({"error": "Comment not found"}, status=404)
-        if entry.visibility == "FRIENDS":
-            if get_authenticated_node(request):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-            requester_fqid = liker.fqid or get_author_fqid(liker, request)
-            entry_author_fqid = entry.author.fqid or get_author_fqid(entry.author, request)
-            if entry.author.id != liker.id and not are_friends(entry_author_fqid, requester_fqid):
-                return JsonResponse({"error": "Forbidden"}, status=403)
+    entry = comment.entry
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Comment not found"}, status=404)
+    if entry.visibility == "FRIENDS":
+        if get_authenticated_node(request):
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        requester_fqid = liker.fqid or get_author_fqid(liker, request)
+        entry_author_fqid = entry.author.fqid or get_author_fqid(entry.author, request)
+        if entry.author.id != liker.id and not are_friends(entry_author_fqid, requester_fqid):
+            return JsonResponse({"error": "Forbidden"}, status=403)
 
-    object_fqid = comment.id
-    liker_fqid = get_author_fqid(liker, request)
-    existing = Like.objects.filter(object=object_fqid).filter(
-        Q(author_id=liker.id) | Q(author_fqid=liker_fqid)
-    ).first()
-    total = Like.objects.filter(object=object_fqid).count()
+    object_fqid = comment.fqid
+    existing = Like.objects.filter(author=liker, object_fqid=object_fqid).first()
+    total = Like.objects.filter(object_fqid=object_fqid).count()
 
     if existing:
         _delete_like_and_fanout_unlike(existing, request)
         return JsonResponse({"liked": False, "like_count": max(0, total - 1)})
 
-    target_author_fqids = set()
-    target_author = Author.objects.filter(id=comment.author_id).first() if comment.author_id else None
-    if not target_author and comment.author_fqid:
-        aid = _extract_uuid_from_fqid(comment.author_fqid, {"authors"})
-        if aid:
-            target_author = Author.objects.filter(id=aid).first()
-    if target_author:
-        target_author_fqids.add(get_author_fqid(target_author, request))
-    elif comment.author_fqid:
-        target_author_fqids.add(comment.author_fqid)
-    else:
-        return JsonResponse({"error": "Comment author not found"}, status=404)
-    if comment.entry_local and comment.entry_local.author:
-        target_author_fqids.add(get_author_fqid(comment.entry_local.author, request))
-
-    base_url = get_base_url(request)
-    like_uuid = str(uuid.uuid4())
-    like_id = f"{base_url}/api/authors/{liker.id}/liked/{like_uuid}"
-    author_obj = serialize_author(liker, request)
-    like_obj = {
-        "type": "like",
-        "author": author_obj,
-        "published": timezone.now().isoformat(),
-        "id": like_id,
-        "object": object_fqid,
-    }
-    recipients = _collect_like_recipient_fqids(target_author_fqids)
-    Like.objects.create(
-        id=like_id,
-        author_id=liker.id,
-        author_fqid=liker_fqid,
-        author_object=author_obj,
-        object=object_fqid,
-        object_entry_ref=comment.entry_local,
-        object_comment_ref=comment,
+    like = Like.objects.create(
+        author=liker,
+        object_fqid=object_fqid,
         published=timezone.now(),
     )
-    _fanout_like_to_recipients(like_obj, recipients, request)
+    like_payload = serialize_like(like, request)
+    like_payload["type"] = "like"
+    target_author = comment.author
+    if target_author != liker:
+        if target_author.is_local:
+            handle_inbox_like(target_author, like_payload, request)
+        elif target_author.fqid:
+            parsed = urlparse(target_author.fqid)
+            node = get_node_for_host(f"{parsed.scheme}://{parsed.netloc}/api/")
+            inbox_url = f"{target_author.fqid.rstrip('/')}/inbox"
+            if node:
+                post_to_remote_inbox(node, inbox_url, like_payload)
     return JsonResponse({"liked": True, "like_count": total + 1})
 
 
@@ -1415,20 +1388,13 @@ def _get_author_commented_response(request, author_serial):
     """
     try:
         author = get_object_or_404(Author, id=author_serial)
-        author_fqid = author.fqid or get_author_fqid(author, request)
-        comments = Comment.objects.filter(
-            Q(author_id=author.id) | Q(author_fqid=author_fqid)
-        ).order_by('-published')
+        comments = Comment.objects.filter(author=author).order_by('-published')
         is_self = (request.user.is_authenticated and hasattr(request.user, 'author') and
                    request.user.author and request.user.author.id == author.id)
         if not is_self:
-            comments = comments.filter(
-                entry_local__visibility__in=["PUBLIC", "UNLISTED"]
-            )
+            comments = comments.filter(entry__visibility__in=["PUBLIC", "UNLISTED"])
         else:
-            comments = comments.filter(
-                Q(entry_local__isnull=True) | ~Q(entry_local__visibility="DELETED")
-            )
+            comments = comments.filter(~Q(entry__visibility="DELETED"))
         query_params = getattr(request, 'query_params', request.GET)
         page = int(query_params.get('page', 1))
         size = int(query_params.get('size', 5))
@@ -2982,19 +2948,17 @@ def entry_as_image_by_fqid(request, entry_fqid):
 @swagger_auto_schema(
     method='get',
     operation_description=(
-        "List comments on an entry by author serial and entry UUID. Supports pagination and nested (threaded) format.\n\n"
+        "List top-level comments on an entry (flat list, no threading). Paginated.\n\n"
         "**Visibility:** PUBLIC/UNLISTED — anyone. FRIENDS — only entry author, their friends, or comment authors.\n\n"
-        "**Query params:** `page` (default 1), `size` (default 5), `nested=true` for threaded output without pagination.\n\n"
-        "**Nested response shape:** when `nested=true`, response includes `type`, `id`, `count`, `src` and omits `page_number` and `size`."
+        "**Query params:** `page` (default 1), `size` (default 5)."
     ),
     manual_parameters=[
         openapi.Parameter('page', openapi.IN_QUERY, description="Page number", type=openapi.TYPE_INTEGER, default=1),
         openapi.Parameter('size', openapi.IN_QUERY, description="Comments per page", type=openapi.TYPE_INTEGER, default=5),
-        openapi.Parameter('nested', openapi.IN_QUERY, description="If 1/true/yes, return threaded comments (no pagination)", type=openapi.TYPE_STRING, required=False),
     ],
     responses={
         200: openapi.Response(
-            'Paginated or nested comments list',
+            'Paginated comments list',
             examples={"application/json": {
                 "type": "comments",
                 "id": "http://testserver/api/authors/111/entries/a1b2c3d4-e5f6-7890-abcd-ef1234567890/comments",
@@ -3019,35 +2983,105 @@ def entry_as_image_by_fqid(request, entry_fqid):
         403: openapi.Response('Forbidden', examples={"application/json": {"error": "Forbidden"}})
     }
 )
-@api_view(['GET'])
+@swagger_auto_schema(
+    method='post',
+    operation_description=(
+        "Create a top-level comment on this entry (entry implied by URL). "
+        "Body: `{\"comment\": \"...\"}` or with `type` and `contentType`. Nested replies are not supported. "
+        "Same visibility, deduplication (5s), and inbox forwarding as POST /api/authors/{serial}/commented/."
+    ),
+    request_body=openapi.Schema(
+        type=openapi.TYPE_OBJECT,
+        required=['comment'],
+        properties={
+            'type': openapi.Schema(type=openapi.TYPE_STRING, description="If set, must be 'comment'"),
+            'comment': openapi.Schema(type=openapi.TYPE_STRING),
+            'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
+        },
+        example={"comment": "Great post!", "contentType": "text/plain"},
+    ),
+    responses={
+        201: openapi.Response('Comment created'),
+        200: openapi.Response('Duplicate comment within 5 seconds — existing returned'),
+        400: openapi.Response('Bad request'),
+        401: openapi.Response('Unauthorized'),
+        403: openapi.Response('Forbidden'),
+        404: openapi.Response('Entry not found'),
+        500: openapi.Response('Entry has no FQID'),
+    },
+)
+@csrf_exempt
+@api_view(['GET', 'POST'])
 def get_entry_comments(request, author_serial, entry_serial):
     """
     GET /api/authors/{AUTHOR_SERIAL}/entries/{ENTRY_SERIAL}/comments
-    For friends-only entries: only visible to entry author, friends, or comment authors.
+    POST same path — create comment (entry implied by URL).
+    For friends-only entries on GET: entry author, friends, or anyone who has commented on this entry.
     """
     requesting_author = get_authenticated_author(request)
     requesting_node = get_authenticated_node(request)
 
-    if not (requesting_author or requesting_node):
-        return JsonResponse({"error": "Unauthorized"}, status=401)
-    
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
 
     if entry.visibility == "DELETED":
         return JsonResponse({"error": "Entry not found"}, status=404)
-    
+
+    if request.method == "POST":
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if not entry.fqid:
+            return JsonResponse({"error": "Entry has no FQID"}, status=500)
+        if entry.visibility == "FRIENDS":
+            entry_author_fqid = get_author_fqid(entry.author, request)
+            requester_fqid = get_author_fqid(requesting_author, request)
+            if requesting_author != entry.author and not are_friends(requester_fqid, entry_author_fqid):
+                return JsonResponse({"error": "Forbidden"}, status=403)
+        data = request.data
+        if not isinstance(data, dict):
+            return JsonResponse({"error": "Invalid request body"}, status=400)
+        if data.get("parent") or data.get("inReplyTo"):
+            return JsonResponse({"error": "Nested replies are not supported"}, status=400)
+        if data.get("type") is not None and str(data.get("type")).lower() != "comment":
+            return JsonResponse({"error": "Expected type 'comment'"}, status=400)
+        comment_text = (data.get("comment") or "").strip()
+        if not comment_text:
+            return JsonResponse({"error": "Missing comment field"}, status=400)
+        if len(comment_text) > 2000:
+            return JsonResponse({"error": "Comment too long (max 2000 characters)"}, status=400)
+        content_type = data.get("contentType", Comment.TEXT_PLAIN)
+        valid_content_types = [c[0] for c in Comment.CONTENT_TYPES]
+        if content_type not in valid_content_types:
+            return JsonResponse({"error": f"Invalid contentType. Must be one of: {valid_content_types}"}, status=400)
+        recent = Comment.objects.filter(
+            author=requesting_author,
+            comment=comment_text,
+            entry=entry,
+            published__gte=timezone.now() - timezone.timedelta(seconds=5),
+        ).first()
+        if recent:
+            return JsonResponse(serialize_comment(recent, request), status=200)
+        comment = Comment.objects.create(
+            author=requesting_author,
+            entry=entry,
+            comment=comment_text,
+            contentType=content_type,
+        )
+        forward_comment_to_inbox(comment, entry, request)
+        return JsonResponse(serialize_comment(comment, request), status=201)
+
+    if not (requesting_author or requesting_node):
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+
     if entry.visibility == "FRIENDS":
         if requesting_node:
             return JsonResponse({"error": "Forbidden"}, status=403)
         if not requesting_author:
             return JsonResponse({"error": "Unauthorized"}, status=401)
-        if requesting_author != author:
-            entry_author_fqid = get_author_fqid(author, request)
-            requester_fqid = get_author_fqid(requesting_author, request)
-            if not are_friends(entry_author_fqid, requester_fqid):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-            
+        all_for_entry = Comment.objects.filter(entry=entry)
+        if not can_access_friends_only_comments(requesting_author, entry, all_for_entry, request):
+            return JsonResponse({"error": "Forbidden"}, status=403)
+
     if not entry.fqid:
         return JsonResponse({"error": "Entry has no FQID"}, status=500)
     
@@ -3148,11 +3182,9 @@ def get_entry_comments_by_fqid(request, entry_fqid):
             return JsonResponse({"error": "Forbidden"}, status=403)
         if not requesting_author:
             return JsonResponse({"error": "Unauthorized"}, status=401)
-        if requesting_author != entry.author:
-            entry_author_fqid = get_author_fqid(entry.author, request)
-            requester_fqid = get_author_fqid(requesting_author, request)
-            if not are_friends(entry_author_fqid, requester_fqid):
-                return JsonResponse({"error": "Forbidden"}, status=403)
+        all_for_entry = Comment.objects.filter(entry=entry)
+        if not can_access_friends_only_comments(requesting_author, entry, all_for_entry, request):
+            return JsonResponse({"error": "Forbidden"}, status=403)
 
     if not entry.fqid:
         return JsonResponse({"error": "Entry has no FQID"}, status=500)
@@ -3198,7 +3230,7 @@ def get_entry_comments_by_fqid(request, entry_fqid):
     ),
     responses={
         200: openapi.Response(
-            'Comment object (includes nested likes when applicable)',
+            'Comment object (includes likes collection when applicable)',
             examples={"application/json": {
                 "type": "comment",
                 "id": "http://testserver/api/authors/222/commented/abc-123",
@@ -3216,15 +3248,23 @@ def get_entry_comments_by_fqid(request, entry_fqid):
         400: openapi.Response('Invalid comment ID', examples={"application/json": {"error": "Invalid comment ID"}})
     }
 )
-@api_view(['GET'])
-def get_single_comment(request, author_serial, entry_serial, comment_fqid):
-    """GET /api/authors/.../entries/.../comments/{COMMENT_FQID}."""
-
-    requesting_author = get_authenticated_author(request)
-    requesting_node = get_authenticated_node(request)
-
-    if not (requesting_author or requesting_node):
-        return JsonResponse({"error": "Unauthorized"}, status=401)
+@swagger_auto_schema(
+    method='delete',
+    operation_description=(
+        "Delete a comment. Only the comment author may delete. "
+        "Notifies the entry author's inbox (local or remote) with a `type: delete` activity for federation."
+    ),
+    responses={
+        200: openapi.Response('Deleted', examples={"application/json": {"message": "Comment deleted"}}),
+        401: openapi.Response('Unauthorized'),
+        403: openapi.Response('Forbidden'),
+        404: openapi.Response('Not found'),
+    },
+)
+@csrf_exempt
+@api_view(['GET', 'DELETE'])
+def get_single_comment(request, author_serial, entry_serial, comment_fqid_encoded):
+    """GET or DELETE /api/authors/.../entries/.../comments/{COMMENT_FQID}."""
 
     author = get_object_or_404(Author, id=author_serial)
     entry = get_object_or_404(Entry, uuid=entry_serial, author=author)
@@ -3232,22 +3272,40 @@ def get_single_comment(request, author_serial, entry_serial, comment_fqid):
     if entry.visibility == "DELETED":
         return JsonResponse({"error": "Entry not found"}, status=404)
 
+    fqid = unquote(str(comment_fqid_encoded or "")).strip().rstrip("/")
+    comment = Comment.objects.filter(fqid=fqid).first()
+
+    if not comment:
+        return JsonResponse({"error": "Comment not found"}, status=404)
+
+    if not entry.fqid or comment.entry_id != entry.fqid:
+        return JsonResponse({"error": "Comment not found"}, status=404)
+
+    if request.method == "DELETE":
+        requesting_author = get_authenticated_author(request)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if comment.author.id != requesting_author.id:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        forward_comment_delete_to_inbox(comment, request)
+        Like.objects.filter(object_fqid=comment.fqid).delete()
+        comment.delete()
+        return JsonResponse({"message": "Comment deleted"}, status=200)
+
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+
+    if not (requesting_author or requesting_node):
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+
     if entry.visibility == "FRIENDS":
         if requesting_node:
             return JsonResponse({"error": "Forbidden"}, status=403)
         if not requesting_author:
             return JsonResponse({"error": "Unauthorized"}, status=401)
-        if requesting_author != author:
-            entry_author_fqid = get_author_fqid(author, request)
-            requester_fqid = get_author_fqid(requesting_author, request)
-            if not are_friends(entry_author_fqid, requester_fqid):
-                return JsonResponse({"error": "Forbidden"}, status=403)
-
-    fqid = unquote(str(comment_fqid or "")).strip().rstrip("/")
-    comment = Comment.objects.filter(fqid=fqid).first()
-
-    if not comment:
-        return JsonResponse({"error": "Comment not found"}, status=404)
+        comments_qs = Comment.objects.filter(pk=comment.pk)
+        if not can_access_friends_only_comments(requesting_author, entry, comments_qs, request):
+            return JsonResponse({"error": "Forbidden"}, status=403)
 
     return JsonResponse(serialize_comment(comment, request))
 
@@ -3293,7 +3351,7 @@ def get_single_comment(request, author_serial, entry_serial, comment_fqid):
         "Create a comment on an entry or reply to another comment.\n\n"
         "**Authentication:** Required. Use HTTP Basic Auth or session.\n\n"
         "**Visibility rules:** PUBLIC/UNLISTED entries — anyone can comment. FRIENDS entries — only friends of the post author.\n\n"
-        "**Top-level comment:** Provide `entry` (entry FQID). **Reply:** Provide `parent` (parent comment FQID). `inReplyTo` is also accepted as an alias for `parent`.\n\n"
+        "**Body:** `entry` (entry FQID) is required. Nested replies (`parent` / `inReplyTo`) are rejected.\n\n"
         "**contentType:** Must be `text/plain` or `text/markdown`. Max 2000 characters."
     ),
     request_body=openapi.Schema(
@@ -3301,9 +3359,7 @@ def get_single_comment(request, author_serial, entry_serial, comment_fqid):
         required=['type', 'comment'],
         properties={
             'type': openapi.Schema(type=openapi.TYPE_STRING, default='comment'),
-            'entry': openapi.Schema(type=openapi.TYPE_STRING, description='Entry FQID (for top-level)'),
-            'parent': openapi.Schema(type=openapi.TYPE_STRING, description='Parent comment FQID (for replies)'),
-            'inReplyTo': openapi.Schema(type=openapi.TYPE_STRING, description='Alias for parent comment FQID (for replies)'),
+            'entry': openapi.Schema(type=openapi.TYPE_STRING, description='Entry FQID'),
             'comment': openapi.Schema(type=openapi.TYPE_STRING),
             'contentType': openapi.Schema(type=openapi.TYPE_STRING, default='text/plain'),
         },
@@ -3394,13 +3450,20 @@ def create_comment(request, author_serial):
         if not isinstance(data, dict):
             return JsonResponse({"error": "Invalid request body"}, status=400)
         
-        if data.get("type") != "comment":
+        if data.get("type") is not None and str(data.get("type")).lower() != "comment":
             return JsonResponse({"error": "Expected type 'comment'"}, status=400)
 
-        entry_fqid = (data.get("entry") or "").strip()
+        if data.get("parent") or data.get("inReplyTo"):
+            return JsonResponse({"error": "Nested replies are not supported"}, status=400)
+
+        entry_fqid = unquote(str(data.get("entry") or "")).strip().rstrip("/")
         if not entry_fqid:
             return JsonResponse({"error": "Missing entry field"}, status=400)
-        
+
+        entry = _resolve_entry_from_fqid(entry_fqid, request)
+        if not entry or entry.visibility == "DELETED":
+            return JsonResponse({"error": "Entry not found"}, status=404)
+
         comment_text = (data.get("comment") or "").strip()
         if not comment_text:
             return JsonResponse({"error": "Missing comment field"}, status=400)
@@ -3411,10 +3474,6 @@ def create_comment(request, author_serial):
         valid_content_types = [c[0] for c in Comment.CONTENT_TYPES]
         if content_type not in valid_content_types:
             return JsonResponse({"error": f"Invalid contentType. Must be one of: {valid_content_types}"}, status=400)
-
-        entry = _resolve_entry_from_fqid(entry_fqid, request)
-        if not entry or entry.visibility == "DELETED":
-            return JsonResponse({"error": "Entry not found"}, status=404)
 
         if entry.visibility == "FRIENDS":
             author_fqid = get_author_fqid(author, request)
