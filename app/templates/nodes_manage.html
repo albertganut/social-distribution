@@ -154,6 +154,7 @@
                                 <th>Host URL</th>
                                 <th>Username</th>
                                 <th>Status</th>
+                                <th>Handshake</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
@@ -167,6 +168,13 @@
                                     <span class="card-count-badge" style="background: #dcfce7; color: #166534;">Enabled</span>
                                     {% else %}
                                     <span class="card-count-badge" style="background: #fee2e2; color: #991b1b;">Disabled</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if node.is_mutual %}
+                                        <span class="card-count-badge" style="background: #e0e7ff; color: #3730a3;">Mutual</span>
+                                    {% else %}
+                                        <span class="card-count-badge" style="background: #fef9c3; color: #92400e;">Waiting for other node</span>
                                     {% endif %}
                                 </td>
                                 <td>
