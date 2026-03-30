@@ -634,12 +634,6 @@ def admin_authors_view(request):
         if author_data and author_data.get('type') == 'author':
             remote_id = str(author_data.get('id', remote_fqid))
             
-            # Extract UUID if possible, or generate a deterministic one
-            try:
-                author_uuid = uuid.UUID(remote_id.split('/')[-1])
-            except (ValueError, IndexError):
-                author_uuid = uuid.uuid5(uuid.NAMESPACE_URL, remote_id)
-
             # Map remote fields safely to local fields
             web_url = author_data.get('page') or author_data.get('url') or author_data.get('web') or ''
             bio = author_data.get('description') or author_data.get('profileDescription') or ''
@@ -647,8 +641,7 @@ def admin_authors_view(request):
             author_obj, created = Author.objects.update_or_create(
                 fqid=remote_id,
                 defaults={
-                    'id': author_uuid,
-                    'username': author_data.get('displayName', f"remote-{str(author_uuid)[:8]}").replace(' ', ''),
+                    'username': author_data.get('displayName', f"remote-{str(remote_fqid)[:8]}").replace(' ', ''),
                     'display_name': author_data.get('displayName', ''),
                     'host': author_data.get('host', ''),
                     'github': author_data.get('github', ''),
