@@ -226,6 +226,7 @@ class Node(models.Model):
     password_encrypted = models.TextField(blank=True, null=True, help_text="Encrypted password for outbound auth")
     is_active = models.BooleanField(default=True, help_text="If False, node-to-node communication is disabled.")
     created_at = models.DateTimeField(auto_now_add=True)
+    is_mutual = models.BooleanField(default = False, help_text = "True if both nodes have added each other")
 
     def set_password(self, raw_password):
         self.password_hash = make_password(raw_password)
