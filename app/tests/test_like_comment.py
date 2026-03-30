@@ -4,11 +4,12 @@ API tests for comments, likes, and entry counts endpoints.
 import uuid
 from unittest.mock import Mock, patch
 from urllib.parse import quote
-from django.test import TestCase
+from django.test import TestCase, RequestFactory
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
 
 from app.models import Author, Entry, Comment, Like, Follow
+from app.api_views import handle_inbox_comment
 
 API_HOST = "http://testserver/api/"
 
@@ -107,6 +108,32 @@ class CommentsAPITestCase(TestCase):
         self.assertEqual(len(data["src"]), 1)
         self.assertEqual(data["src"][0]["comment"], "First")
 
+    def test_inbox_comment_resolves_entry_with_foreign_host_fqid(self):
+        """Entry author's node: inbox entry URL may use the commenter's host, not stored fqid."""
+        rf = RequestFactory()
+        request = rf.post("/api/authors/x/inbox")
+        foreign_entry_url = (
+            f"http://foreign-node.example/api/authors/{self.other_author.id}/entries/{self.entry.uuid}"
+        )
+        comment_uuid = uuid.uuid4()
+        comment_id = f"http://foreign-node.example/api/authors/{self.author.id}/commented/{comment_uuid}"
+        handle_inbox_comment(
+            self.other_author,
+            {
+                "id": comment_id,
+                "entry": foreign_entry_url,
+                "author": {
+                    "id": self.author.fqid,
+                    "displayName": self.author.display_name or "",
+                    "host": self.author.host,
+                },
+                "comment": "Cross-node",
+                "contentType": "text/plain",
+            },
+            request,
+        )
+        self.assertTrue(Comment.objects.filter(fqid=comment_id, entry=self.entry).exists())
+
 
 class LikesAPITestCase(TestCase):
     """Tests for like/unlike API endpoints."""
@@ -184,6 +211,33 @@ class LikesAPITestCase(TestCase):
         self.assertIn("web", data)
         self.assertIn(str(self.entry.uuid), data["web"])
 
+    def test_get_entry_likes_counts_alternate_stored_object_fqid(self):
+        alt = f"http://remote.node/api/authors/{self.author.id}/entries/{self.entry.uuid}"
+        Like.objects.create(author=self.author, object_fqid=alt)
+        url = f"/api/authors/{self.author.id}/entries/{self.entry.uuid}/likes"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["count"], 1)
+
+    def test_get_entry_likes_unifies_posts_and_entries_fqid_styles(self):
+        """Remote nodes often use /posts/{uuid} as entry id; likes may still use /entries/{uuid}."""
+        e = Entry.objects.create(
+            uuid=uuid.uuid4(),
+            author=self.author,
+            title="Post style id",
+            visibility="PUBLIC",
+            content="x",
+        )
+        posts_fqid = f"http://testserver/api/authors/{self.author.id}/posts/{e.uuid}"
+        entries_style = f"http://testserver/api/authors/{self.author.id}/entries/{e.uuid}"
+        e.fqid = posts_fqid
+        e.save(update_fields=["fqid"])
+        Like.objects.create(author=self.author, object_fqid=entries_style)
+        url = f"/api/authors/{self.author.id}/entries/{e.uuid}/likes"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["count"], 1)
+
     def test_toggle_entry_like_compat(self):
         self.client.force_authenticate(user=self.user)
         url = f"/api/authors/{self.author.id}/entries/{self.entry.uuid}/like/"
@@ -218,7 +272,8 @@ class LikesAPITestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["id"], like_id)
 
-    def test_create_like_remote_fqid_does_not_match_local_uuid_collision(self):
+    def test_create_like_remote_fqid_wrong_author_no_local_entry(self):
+        """Remote-shaped URL with author UUID that does not own this entry UUID → no row."""
         self.client.force_authenticate(user=self.user)
         colliding_uuid = uuid.uuid4()
         Entry.objects.create(
@@ -228,11 +283,29 @@ class LikesAPITestCase(TestCase):
             visibility="PUBLIC",
             content="local",
         )
-        remote_object_fqid = f"http://remote.node/api/authors/{self.author.id}/entries/{colliding_uuid}"
+        wrong_author = uuid.uuid4()
+        remote_object_fqid = f"http://remote.node/api/authors/{wrong_author}/entries/{colliding_uuid}"
         url = f"/api/authors/{self.author.id}/like"
         response = self.client.post(url, {"object": remote_object_fqid}, format="json")
         self.assertEqual(response.status_code, 404)
         self.assertEqual(Like.objects.filter(object_fqid=remote_object_fqid).count(), 0)
+
+    def test_create_like_remote_shaped_url_same_author_entry_resolves_local(self):
+        """Same logical entry may be referenced with another node's host in the path."""
+        self.client.force_authenticate(user=self.user)
+        e = Entry.objects.create(
+            uuid=uuid.uuid4(),
+            author=self.author,
+            title="Local",
+            visibility="PUBLIC",
+            content="local",
+        )
+        e.refresh_from_db()
+        remote_shaped = f"http://remote.node/api/authors/{self.author.id}/entries/{e.uuid}"
+        url = f"/api/authors/{self.author.id}/like"
+        response = self.client.post(url, {"object": remote_shaped}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(Like.objects.filter(author=self.author, object_fqid=e.fqid).count(), 1)
 
     def _remote_entry(self):
         remote_owner = Author.objects.create(

@@ -81,12 +81,9 @@ def _extract_uuid_from_fqid(fqid, collection_names):
 
 def _resolve_entry_from_fqid(entry_fqid, request):
     """
-    - Resolve an entry by FQID - FQID-first lookup.
-    - Now enforces FQID-based resolution.
-    - For entries in our database: query by stored FQID
-    - For local URLs without FQID in DB: only query if we have BOTH author_id + entry_uuid
-    - Never fallback to UUID-only (prevents UUID collision attacks)
-    - Remote entries not in DB: return None (caller should fetch from remote node if needed)
+    Resolve an entry by FQID: exact fqid match first, then path parse for author UUID + entry UUID.
+    The path fallback works for any URL host so federated inbox payloads still match local rows.
+    Never fallback to entry UUID alone (prevents cross-author confusion).
     """
     if not entry_fqid:
         return None
@@ -100,13 +97,10 @@ def _resolve_entry_from_fqid(entry_fqid, request):
     if by_fqid:
         return by_fqid
 
-    # Only continue if this is a local URL (remote entries must already be in DB)
-    if not is_local_url(canonical, request):
-        # Remote entry not in database - return None
-        # (Callers should handle this by fetching from remote node or returning 404)
-        return None
-
-    # FALLBACK (Local URLs only): Extract author_uuid AND entry_uuid for safer lookup
+    # FALLBACK: Extract author_uuid AND entry_uuid from the path (any host).
+    # Remote-looking URLs still refer to rows we already have locally (e.g. inbox on the
+    # entry author's node); gating on is_local_url caused FQID string mismatches to drop
+    # comments/likes even though author_id + entry uuid match.
     entry_uuid = _extract_uuid_from_fqid(canonical, {"entries", "posts"})
     if not entry_uuid:
         return None
@@ -120,6 +114,121 @@ def _resolve_entry_from_fqid(entry_fqid, request):
     # SAFE FALLBACK: Query using BOTH author_id AND entry_uuid
     # This ensures we only get entries owned by the specified author
     return Entry.objects.filter(uuid=entry_uuid, author_id=author_uuid).first()
+
+
+def _normalize_fqid_url(s):
+    if s is None:
+        return ""
+    return str(s).strip().rstrip("/")
+
+
+def _canonical_like_object_fqid(object_fqid, request):
+    """Normalize liked object URL to the entry/comment FQID we use for storage and listing."""
+    raw = _normalize_fqid_url(object_fqid)
+    if not raw:
+        return raw
+    entry = _resolve_entry_from_fqid(raw, request)
+    if entry:
+        return _normalize_fqid_url(entry.fqid or get_entry_fqid(entry, request))
+    comment = Comment.objects.filter(fqid=raw).first()
+    if not comment:
+        cu = _extract_uuid_from_fqid(raw, {"commented", "comments"})
+        if cu:
+            comment = Comment.objects.filter(uuid=cu).first()
+    if comment and comment.fqid:
+        return _normalize_fqid_url(comment.fqid)
+    return raw
+
+
+def _entry_like_object_fqid_aliases(entry, request):
+    """Possible Like.object_fqid values for the same logical entry (cross-node / legacy)."""
+    if not entry:
+        return []
+    seen = set()
+    out = []
+
+    def add(val):
+        t = _normalize_fqid_url(val)
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+
+    add(entry.fqid)
+    add(get_entry_fqid(entry, request))
+    auth = entry.author
+    if auth and auth.host:
+        base = auth.host.rstrip("/")
+        add(f"{base}/authors/{auth.id}/entries/{entry.uuid}")
+        add(f"{base}/authors/{auth.id}/posts/{entry.uuid}")
+    base_url = get_base_url(request)
+    add(f"{base_url}/api/authors/{entry.author_id}/entries/{entry.uuid}")
+    add(f"{base_url}/api/authors/{entry.author_id}/posts/{entry.uuid}")
+    return out
+
+
+def _entry_like_q(entry, request):
+    """Match likes on this entry including foreign-host legacy object_fqid strings."""
+    aliases = _entry_like_object_fqid_aliases(entry, request)
+    q = Q(object_fqid__in=aliases) if aliases else Q(pk__in=[])
+    aid = str(entry.author_id)
+    eid = str(entry.uuid)
+    for tail in (
+        f"/authors/{aid}/entries/{eid}",
+        f"/authors/{aid}/posts/{eid}",
+    ):
+        q |= Q(object_fqid__endswith=tail)
+    return q
+
+
+def _comment_like_object_fqid_aliases(comment, request):
+    if not comment:
+        return []
+    seen = set()
+    out = []
+
+    def add(val):
+        t = _normalize_fqid_url(val)
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+
+    add(comment.fqid)
+    auth = comment.author
+    if auth and auth.host:
+        base = auth.host.rstrip("/")
+        add(f"{base}/authors/{auth.id}/commented/{comment.uuid}")
+    return out
+
+
+def _like_object_match_aliases(object_fqid, request):
+    """All object_fqid strings that should match the same logical like target."""
+    raw = _normalize_fqid_url(object_fqid)
+    if not raw:
+        return []
+    seen = set()
+    out = []
+
+    def add(val):
+        t = _normalize_fqid_url(val)
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+
+    add(raw)
+    entry = _resolve_entry_from_fqid(raw, request)
+    if entry:
+        for a in _entry_like_object_fqid_aliases(entry, request):
+            add(a)
+        return out
+    comment = Comment.objects.filter(fqid=raw).first()
+    if not comment:
+        cu = _extract_uuid_from_fqid(raw, {"commented", "comments"})
+        if cu:
+            comment = Comment.objects.filter(uuid=cu).first()
+    if comment:
+        for a in _comment_like_object_fqid_aliases(comment, request):
+            add(a)
+    return out
 
 
 def _resolve_author_from_identifier(author_identifier, request):
@@ -219,10 +328,44 @@ def serialize_entry(entry, request, for_remote=False):
     return data
 
 
-def _build_likes_response(object_fqid, request, page=1, size=50, collection_web=None):
+def _build_likes_response(
+    object_fqid,
+    request,
+    page=1,
+    size=50,
+    collection_web=None,
+    object_fqids=None,
+    entry=None,
+):
     """Build likes object for an entry or comment. Optional collection_web for alternate-API compat (HTML permalink)."""
     base_url = get_base_url(request)
-    likes = Like.objects.filter(object_fqid=object_fqid).order_by('-published')
+    if entry is not None:
+        likes = Like.objects.filter(_entry_like_q(entry, request)).order_by("-published")
+        fqid_list = _entry_like_object_fqid_aliases(entry, request)
+    elif object_fqids is not None:
+        fqid_list = []
+        seen = set()
+        for x in object_fqids:
+            t = _normalize_fqid_url(x)
+            if t and t not in seen:
+                seen.add(t)
+                fqid_list.append(t)
+        likes = (
+            Like.objects.filter(object_fqid__in=fqid_list).order_by("-published")
+            if fqid_list
+            else Like.objects.none()
+        )
+    elif object_fqid:
+        t = _normalize_fqid_url(object_fqid)
+        fqid_list = [t] if t else []
+        likes = (
+            Like.objects.filter(object_fqid__in=fqid_list).order_by("-published")
+            if fqid_list
+            else Like.objects.none()
+        )
+    else:
+        fqid_list = []
+        likes = Like.objects.none()
     paginator = Paginator(likes, size)
     try:
         page_obj = paginator.page(page)
@@ -232,7 +375,8 @@ def _build_likes_response(object_fqid, request, page=1, size=50, collection_web=
     # Generate the likes collection ID based on the object being liked
     # If it's an entry: {host}/api/authors/{author}/entries/{entry}/likes
     # If it's a comment: {host}/api/authors/{author}/entries/{entry}/comments/{comment}/likes
-    likes_id = f"{object_fqid}/likes" if object_fqid else f"{base_url}/likes"
+    primary_fqid = _normalize_fqid_url(object_fqid) or (fqid_list[0] if fqid_list else "")
+    likes_id = f"{primary_fqid}/likes" if primary_fqid else f"{base_url}/likes"
     
     out = {
         "type": "likes",
@@ -277,7 +421,10 @@ def serialize_comment(comment, request, include_likes=True):
     }
 
     if include_likes and comment.fqid:
-        result["likes"] = _build_likes_response(comment.fqid, request, page=1, size=50)
+        caliases = _comment_like_object_fqid_aliases(comment, request)
+        result["likes"] = _build_likes_response(
+            comment.fqid, request, page=1, size=50, object_fqids=caliases or [comment.fqid]
+        )
     return result
 
 def get_requesting_author(request):
@@ -384,7 +531,11 @@ def _fanout_like_to_recipients(like_obj, recipient_author_fqids, request):
 
 def _author_fqid_from_entry_object_fqid(object_fqid):
     """Derive entry-author FQID from an entry object URL when no local Entry row exists."""
-    if not object_fqid or not isinstance(object_fqid, str) or "/entries/" not in object_fqid:
+    if (
+        not object_fqid
+        or not isinstance(object_fqid, str)
+        or ("/entries/" not in object_fqid and "/posts/" not in object_fqid)
+    ):
         return None
     try:
         parsed = urlparse(object_fqid)
@@ -436,7 +587,11 @@ def handle_inbox_comment(author, comment_obj, request):
         return
     
     entry = _resolve_entry_from_fqid(entry_fqid, request)
-    if not entry or entry.visibility == "DELETED":
+    if not entry:
+        logger.warning("handle_inbox_comment: could not resolve entry for fqid %s", entry_fqid)
+        return
+    if entry.visibility == "DELETED":
+        logger.warning("handle_inbox_comment: entry is DELETED, ignoring comment for %s", entry_fqid)
         return
 
     # friends-only: only accept comments from friends of entry author
@@ -496,12 +651,20 @@ def handle_inbox_delete(author, data, request):
         return
     comment = Comment.objects.filter(fqid=obj_fqid).first()
     if not comment:
+        c_uuid = _extract_uuid_from_fqid(obj_fqid, {"commented", "comments"})
+        if c_uuid:
+            comment = Comment.objects.filter(uuid=c_uuid).first()
+    if not comment:
         return
     if comment.entry.author_id != author.id:
         return
     if comment.author.fqid != actor_fqid:
         return
-    Like.objects.filter(object_fqid=comment.fqid).delete()
+    caliases = _comment_like_object_fqid_aliases(comment, request)
+    if caliases:
+        Like.objects.filter(object_fqid__in=caliases).delete()
+    else:
+        Like.objects.filter(object_fqid=comment.fqid).delete()
     comment.delete()
 
 
@@ -526,7 +689,7 @@ def forward_comment_delete_to_inbox(comment, request):
         post_to_remote_inbox(node, inbox_url, delete_payload)
 
 
-def handle_inbox_entry(recipient_author, entry_obj, request):
+def handle_inbox_entry(recipient_author, entry_obj, request=None):
     """
     Store or update an incoming entry pushed from a remote node.
     recipient_author: the local author whose inbox received it (a follower of the post author).
@@ -595,7 +758,7 @@ def handle_inbox_entry(recipient_author, entry_obj, request):
         existing.save()
         logger.debug(f"Updated existing entry {entry_fqid}")
     else:
-        Entry.objects.create(
+        create_kw = dict(
             fqid=entry_fqid,
             author=entry_author,
             title=entry_obj.get("title", ""),
@@ -605,6 +768,20 @@ def handle_inbox_entry(recipient_author, entry_obj, request):
             visibility=visibility,
             published=published_dt,
         )
+        # Use the entry UUID from the remote id URL so local copies match federation paths.
+        # Otherwise pk differs from the id in fqid and _resolve_entry_from_fqid(path) breaks
+        # on follower nodes; stream/API paths stay consistent with the canonical object URL.
+        remote_uuid = _extract_uuid_from_fqid(entry_fqid, {"entries", "posts"})
+        if remote_uuid:
+            clash = Entry.objects.filter(pk=remote_uuid).first()
+            if clash is None:
+                create_kw["uuid"] = remote_uuid
+            elif clash.fqid != entry_fqid:
+                logger.warning(
+                    "handle_inbox_entry: entry uuid %s already used by another row; using auto uuid",
+                    remote_uuid,
+                )
+        Entry.objects.create(**create_kw)
         logger.debug(f"Created new entry {entry_fqid}")
 
 def handle_inbox_follow(author, follow_obj, request):
@@ -739,28 +916,35 @@ def create_like(request, author_serial):
         return JsonResponse({"error": "object field is required"}, status=400)
 
     if request.method == "DELETE":
+        match_aliases = _like_object_match_aliases(object_fqid, request)
         like = Like.objects.filter(
             author=requesting_author,
-            object_fqid=object_fqid
+            object_fqid__in=match_aliases,
         ).first()
         if not like:
             return JsonResponse({"message": "Like removed"}, status=200)
-        target = like_activity_target_author(object_fqid, request)
+        target = like_activity_target_author(like.object_fqid, request)
         if like.fqid:
-            forward_unlike_inbox(target, requesting_author, like.fqid, object_fqid, request)
+            forward_unlike_inbox(target, requesting_author, like.fqid, like.object_fqid, request)
         like.delete()
         return JsonResponse({"message": "Like removed"}, status=200)
 
     if request.method == "POST":
+        match_aliases = _like_object_match_aliases(object_fqid, request)
         existing = Like.objects.filter(
             author=requesting_author,
-            object_fqid=object_fqid
+            object_fqid__in=match_aliases,
         ).first()
         if existing:
             return JsonResponse(serialize_like(existing, request), status=200)
 
         # validate the object exists and requester can access it
-        comment = Comment.objects.filter(fqid=object_fqid).first()
+        norm_obj = _normalize_fqid_url(object_fqid)
+        comment = Comment.objects.filter(fqid=norm_obj).first()
+        if not comment:
+            c_uuid = _extract_uuid_from_fqid(norm_obj, {"commented", "comments"})
+            if c_uuid:
+                comment = Comment.objects.filter(uuid=c_uuid).first()
         entry = None
 
         if comment:
@@ -787,9 +971,10 @@ def create_like(request, author_serial):
                     return JsonResponse({"error": "Forbidden"}, status=403)
             target_author = entry.author
 
+        storage_fqid = _canonical_like_object_fqid(object_fqid, request)
         like = Like.objects.create(
             author=requesting_author,
-            object_fqid=object_fqid,
+            object_fqid=storage_fqid,
             published=timezone.now(),
         )
 
@@ -853,14 +1038,21 @@ def handle_inbox_like(author, like_obj, request):
     except (ValueError, AttributeError):
         published_dt = timezone.now()
 
-    if Like.objects.filter(author=liker, object_fqid=object_fqid).exists():
-        logger.debug(f"handle_inbox_like: duplicate like from {liker_fqid} on {object_fqid}")
+    raw_object = _normalize_fqid_url(object_fqid)
+    canonical_object = _canonical_like_object_fqid(raw_object, request)
+    match_aliases = _like_object_match_aliases(raw_object, request)
+    if Like.objects.filter(author=liker, object_fqid__in=match_aliases).exists():
+        logger.debug(
+            "handle_inbox_like: duplicate like from %s on object %s",
+            liker_fqid,
+            raw_object,
+        )
         return
 
     Like.objects.create(
         fqid=like_fqid,
         author=liker,
-        object_fqid=object_fqid,
+        object_fqid=canonical_object,
         published=published_dt,
     )
 
@@ -875,10 +1067,15 @@ def handle_inbox_unlike(_author, unlike_obj, _request):
 
 def like_activity_target_author(object_fqid, request):
     """Author whose inbox receives like/unlike for this object (same rule as create_like POST)."""
-    comment = Comment.objects.filter(fqid=object_fqid).first()
+    norm = _normalize_fqid_url(object_fqid)
+    comment = Comment.objects.filter(fqid=norm).first()
+    if not comment:
+        c_uuid = _extract_uuid_from_fqid(norm, {"commented", "comments"})
+        if c_uuid:
+            comment = Comment.objects.filter(uuid=c_uuid).first()
     if comment:
         return comment.author
-    entry = _resolve_entry_from_fqid(object_fqid, request)
+    entry = _resolve_entry_from_fqid(norm, request)
     return entry.author if entry else None
 
 
@@ -1046,7 +1243,12 @@ def get_entry_likes(request, author_serial, entry_serial):
         collection_web = f"{base_url}/entry/{entry.uuid}/"
         return JsonResponse(
             _build_likes_response(
-                entry_fqid, request, page=page, size=size, collection_web=collection_web
+                entry_fqid,
+                request,
+                page=page,
+                size=size,
+                collection_web=collection_web,
+                entry=entry,
             )
         )
     except Exception as e:
@@ -1084,8 +1286,7 @@ def get_entries_counts(request):
         entries = Entry.objects.filter(uuid__in=uuids).exclude(visibility='DELETED')
         result = {}
         for entry in entries:
-            entry_fqid = get_entry_fqid(entry, request)
-            like_count = Like.objects.filter(object_fqid=entry_fqid).count()
+            like_count = Like.objects.filter(_entry_like_q(entry, request)).count()
             comment_count = Comment.objects.filter(entry=entry).count()
             result[str(entry.uuid)] = {'likes': like_count, 'comments': comment_count}
         for u in uuids:
@@ -1155,7 +1356,16 @@ def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded
                 return JsonResponse({"error": "Forbidden"}, status=403)
         page = int(request.GET.get('page', 1))
         size = int(request.GET.get('size', 50))
-        return JsonResponse(_build_likes_response(comment_fqid, request, page=page, size=size))
+        caliases = _comment_like_object_fqid_aliases(comment, request)
+        return JsonResponse(
+            _build_likes_response(
+                comment.fqid,
+                request,
+                page=page,
+                size=size,
+                object_fqids=caliases or [comment_fqid],
+            )
+        )
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
 
@@ -1299,8 +1509,10 @@ def toggle_entry_like_compat(request, author_serial, entry_serial):
             return JsonResponse({"error": "Forbidden"}, status=403)
 
     entry_fqid = entry.fqid or get_entry_fqid(entry, request)
-    existing = Like.objects.filter(author=liker, object_fqid=entry_fqid).first()
-    total = Like.objects.filter(object_fqid=entry_fqid).count()
+    storage_fqid = _normalize_fqid_url(entry_fqid)
+    entry_like_q = _entry_like_q(entry, request)
+    existing = Like.objects.filter(author=liker).filter(entry_like_q).first()
+    total = Like.objects.filter(entry_like_q).count()
 
     if existing:
         _delete_like_and_fanout_unlike(existing, request)
@@ -1308,7 +1520,7 @@ def toggle_entry_like_compat(request, author_serial, entry_serial):
 
     like = Like.objects.create(
         author=liker,
-        object_fqid=entry_fqid,
+        object_fqid=storage_fqid,
         published=timezone.now(),
     )
     like_payload = serialize_like(like, request)
@@ -1357,9 +1569,10 @@ def toggle_comment_like_compat(request, comment_id):
         if entry.author.id != liker.id and not are_friends(entry_author_fqid, requester_fqid):
             return JsonResponse({"error": "Forbidden"}, status=403)
 
-    object_fqid = comment.fqid
-    existing = Like.objects.filter(author=liker, object_fqid=object_fqid).first()
-    total = Like.objects.filter(object_fqid=object_fqid).count()
+    like_aliases = _comment_like_object_fqid_aliases(comment, request)
+    storage_fqid = _normalize_fqid_url(comment.fqid)
+    existing = Like.objects.filter(author=liker, object_fqid__in=like_aliases).first()
+    total = Like.objects.filter(object_fqid__in=like_aliases).count()
 
     if existing:
         _delete_like_and_fanout_unlike(existing, request)
@@ -1367,7 +1580,7 @@ def toggle_comment_like_compat(request, comment_id):
 
     like = Like.objects.create(
         author=liker,
-        object_fqid=object_fqid,
+        object_fqid=storage_fqid,
         published=timezone.now(),
     )
     like_payload = serialize_like(like, request)
@@ -3320,7 +3533,11 @@ def get_single_comment(request, author_serial, entry_serial, comment_fqid_encode
         if comment.author.id != requesting_author.id:
             return JsonResponse({"error": "Forbidden"}, status=403)
         forward_comment_delete_to_inbox(comment, request)
-        Like.objects.filter(object_fqid=comment.fqid).delete()
+        caliases = _comment_like_object_fqid_aliases(comment, request)
+        if caliases:
+            Like.objects.filter(object_fqid__in=caliases).delete()
+        else:
+            Like.objects.filter(object_fqid=comment.fqid).delete()
         comment.delete()
         return JsonResponse({"message": "Comment deleted"}, status=200)
 
