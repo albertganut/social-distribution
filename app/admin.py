@@ -1,11 +1,6 @@
 from django.contrib import admin
 from .forms import FollowRequestAdminForm
-<<<<<<< HEAD
-from .models import Author, Entry, EntryImage, Comment, Follow, FollowRequest, Node
-
-=======
 from .models import Author, Entry, EntryImage, Comment, Follow, FollowRequest, Node, Like
->>>>>>> 2a79c649438825cc3fdd4b04617baf76b3da3b6c
 
 
 class EntryImageInline(admin.TabularInline):

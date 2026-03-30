@@ -4,194 +4,178 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Stored Authors</title>
+    <title>Find Friends | Social Distribution</title>
     <link rel="stylesheet" href="{% static 'css/stream.css' %}">
-    <link rel="stylesheet" href="{% static 'css/admin_dashboard.css' %}">
     <link rel="stylesheet" href="{% static 'css/artiweb.css' %}">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script>!function(){var t=localStorage.getItem("theme"),d=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.setAttribute("data-theme",t||(d?"dark":"light"))}();</script>
     <style>
-        .stored-authors-shell .card { position: relative; z-index: 1; }
-        .stored-authors-shell .admin-table-wrapper { position: relative; overflow-x: auto; }
-        .stored-authors-shell .author-json {
-            font-size: 0.8em;
-            white-space: pre-wrap;
-            word-break: break-word;
-            overflow-wrap: anywhere;
-            display: block;
+        .find-friends-shell {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: var(--space-xl) var(--space-md);
         }
-        .stored-authors-shell .filter-form {
-            display: grid;
-            grid-template-columns: 1fr 1fr auto auto;
+        .header-actions {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: var(--space-xl);
+        }
+        .search-card {
+            background: var(--surface-default);
+            border: 1px solid var(--border-default);
+            border-radius: var(--radius-lg);
+            padding: var(--space-lg);
+            margin-bottom: var(--space-xl);
+        }
+        .form-row {
+            display: flex;
+            gap: var(--space-sm);
+            margin-top: var(--space-sm);
+        }
+        .form-row input {
+            flex: 1;
+        }
+        .divider {
+            height: 1px;
+            background: var(--border-default);
+            margin: var(--space-lg) 0;
+        }
+        .author-list {
+            display: flex;
+            flex-direction: column;
             gap: var(--space-md);
-            align-items: end;
-            max-width: 100%;
         }
-        @media (max-width: 1024px) {
-            .stored-authors-shell .filter-form { grid-template-columns: 1fr; }
+        .author-card {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--surface-default);
+            border: 1px solid var(--border-default);
+            padding: var(--space-md);
+            border-radius: var(--radius-md);
+        }
+        .author-info {
+            display: flex;
+            align-items: center;
+            gap: var(--space-md);
+        }
+        .author-avatar {
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            background: var(--surface-raised);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            color: var(--text-secondary);
+        }
+        .author-details h3 {
+            margin: 0;
+            font-size: 1rem;
+        }
+        .author-details p {
+            margin: 0;
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+        }
+        .node-badge {
+            display: inline-block;
+            font-size: 0.75rem;
+            padding: 2px 6px;
+            border-radius: 12px;
+            background: var(--surface-raised);
+            margin-top: 4px;
         }
     </style>
 </head>
-<body class="artiweb-admin">
-    <div class="dashboard-container stored-authors-shell">
-        <aside class="sidebar artiweb-sidebar">
-            <div class="sidebar-header">
-                <div class="sidebar-brand">
-                    <div class="sidebar-logo-text">
-                        <span class="sidebar-logo-primary">Social</span>
-                        <span class="sidebar-logo-secondary">Distribution</span>
+<body class="artiweb-main">
+    <div class="find-friends-shell">
+        
+        <div class="header-actions">
+            <div>
+                <h1 style="margin: 0;">Find Friends</h1>
+                <p style="color: var(--text-secondary); margin: 4px 0 0 0;">Search Local & Remote Authors</p>
+            </div>
+            <a href="{% url 'stream' %}" class="btn btn-outline">Back to Stream</a>
+        </div>
+
+        {% if messages %}
+        <div class="messages" style="margin-bottom: var(--space-md);">
+            {% for message in messages %}
+            <div style="padding: 12px; border-radius: 6px; background: var(--surface-raised); color: var(--text-primary); margin-bottom: 8px;">
+                {{ message }}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <div class="search-card">
+            <form method="get">
+                <label style="font-weight: 600;">Search Existing Authors</label>
+                <div class="form-row">
+                    <input type="text" name="q" class="form-control" value="{{ q }}" placeholder="Search by name or username...">
+                    <button type="submit" class="btn btn-primary">Search</button>
+                </div>
+            </form>
+
+            <div class="divider"></div>
+
+            <form method="post" action="{% url 'admin_authors' %}">
+                {% csrf_token %}
+                <label style="font-weight: 600;">Add Remote Author</label>
+                <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 8px;">Enter an author's Profile URL (FQID) from another node to follow them.</p>
+                <div class="form-row">
+                    <input type="url" name="remote_fqid" class="form-control" placeholder="https://other-node.com/api/authors/uuid..." required>
+                    <button type="submit" name="add_remote" class="btn btn-outline">Send Request</button>
+                </div>
+            </form>
+        </div>
+
+        <h2 style="font-size: 1.2rem; margin-bottom: var(--space-md);">Suggested & Found Authors</h2>
+        <div class="author-list">
+            {% for author in authors_page %}
+            <div class="author-card">
+                <div class="author-info">
+                    <div class="author-avatar">
+                        {% if author.profile_image %}
+                            <img src="{{ author.profile_image }}" alt="avatar" style="width:100%; height:100%; border-radius:50%; object-fit:cover;">
+                        {% else %}
+                            {{ author.display_name|default:author.username|first|upper }}
+                        {% endif %}
+                    </div>
+                    <div class="author-details">
+                        <h3>{{ author.display_name|default:author.username }}</h3>
+                        <p>@{{ author.username }}</p>
+                        <span class="node-badge">Node: {{ author.host|default:"Local" }}</span>
                     </div>
                 </div>
-            </div>
-            <nav class="sidebar-nav">
-                <div class="nav-section">
-                    <div class="nav-section-label">Shared</div>
-                    {% if user.is_staff or user.is_superuser %}
-                    <a href="{% url 'admin_dashboard' %}" class="nav-item"><div class="nav-item-content"><span class="nav-label">Dashboard</span></div></a>
-                    <a href="{% url 'nodes_manage' %}" class="nav-item"><div class="nav-item-content"><span class="nav-label">Remote Nodes</span></div></a>
-                    {% endif %}
-                    <a href="{% url 'admin_authors' %}" class="nav-item active">
-                        <div class="nav-item-content"><span class="nav-label">Shared Authors</span></div>
-                        <div class="nav-indicator"></div>
-                    </a>
-                </div>
-                <div class="nav-section">
-                    <div class="nav-section-label">Main</div>
-                    <a href="{% url 'stream' %}" class="nav-item"><div class="nav-item-content"><span class="nav-label">Stream</span></div></a>
-                </div>
-            </nav>
-            <div class="sidebar-footer">
-                <div class="sidebar-user">
-                    <div class="sidebar-user-avatar">{{ user.username|first|upper }}</div>
-                    <div class="sidebar-user-info">
-                        <div class="sidebar-user-name">{{ user.username }}</div>
-                        <div class="sidebar-user-email">
-                            {% if user.is_staff or user.is_superuser %}Admin{% else %}User{% endif %}
-                        </div>
-                    </div>
-                </div>
-                <form action="{% url 'logout' %}" method="post" class="sidebar-logout">
-                    {% csrf_token %}
-                    <button type="submit" class="nav-item nav-item-danger">
-                        <div class="nav-item-content">
-                            <span class="nav-label">Logout</span>
-                        </div>
-                    </button>
-                </form>
-            </div>
-        </aside>
-
-        <main class="main-content admin-dashboard-main artiweb-main">
-            <div class="topbar artiweb-topbar">
-                <div class="topbar-left">
-                    <h1 class="topbar-title">Shared Authors</h1>
-                    <p class="topbar-subtitle">Browse local and remote author records known by this node.</p>
-                </div>
-                {% if user.is_staff or user.is_superuser %}
-                <a href="{% url 'admin_dashboard' %}" class="btn btn-outline btn-sm">Back to Dashboard</a>
-                {% else %}
-                <a href="{% url 'stream' %}" class="btn btn-outline btn-sm">Back to Stream</a>
-                {% endif %}
-            </div>
-
-            <div class="card admin-users-card" style="margin-bottom: var(--space-lg);">
-                <div class="card-header">
-                    <h2 class="card-title">Search Authors</h2>
-                </div>
-                <form method="get" class="filter-form">
-                    <div class="form-group">
-                        <label class="form-label" for="id_q">Search</label>
-                        <input type="text" id="id_q" name="q" class="form-control" value="{{ q }}" placeholder="Name, username, FQID, host, or web URL">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" for="id_host">Node Host</label>
-                        <select id="id_host" name="host" class="form-control">
-                            <option value="">All nodes</option>
-                            {% for host in host_options %}
-                            <option value="{{ host }}" {% if selected_host == host %}selected{% endif %}>{{ host }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <button type="submit" class="btn btn-primary">Apply Filters</button>
-                    <a href="{% url 'admin_authors' %}" class="btn btn-outline">Clear</a>
-                </form>
-            </div>
-
-            <div class="card admin-users-card">
-                <div class="card-header">
-                    <h2 class="card-title">Authors</h2>
-                    <span class="card-count-badge">{{ authors_page.paginator.count }} total</span>
-                </div>
-                <div class="admin-table-wrapper">
-                    <table class="admin-metrics-table">
-                        <thead>
-                            <tr>
-                                <th>Name</th>
-                                <th>Type</th>
-                                <th>Host</th>
-                                <th>Author Object (JSON fields)</th>
-                                <th>Follow</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for author in authors_page %}
-                            <tr>
-                                <td>
-                                    <strong>{{ author.display_name|default:author.username }}</strong><br>
-                                    <code style="font-size: 0.8em;">{{ author.fqid|default:"(no fqid yet)" }}</code>
-                                </td>
-                                <td>
-                                    {% if author.is_local %}
-                                        <span class="card-count-badge" style="background: #dcfce7; color: #166534;">Local</span>
-                                    {% else %}
-                                        <span class="card-count-badge" style="background: #e0e7ff; color: #3730a3;">Remote</span>
-                                    {% endif %}
-                                </td>
-                                <td><code style="font-size: 0.8em;">{{ author.host|default:"-" }}</code></td>
-                                <td>
-                                    <code class="author-json">
-                                        {"type":"author","id":"{{ author.fqid|default:'' }}","host":"{{ author.host|default:'' }}","displayName":"{{ author.display_name|default:author.username }}","github":"{{ author.github|default:'' }}","profileImage":"{{ author.profile_image|default:'' }}","web":"{{ author.web|default:'' }}"}
-                                    </code>
-                                </td>
-                                <td>
-                                    {% if author.can_follow %}
-                                        <form method="post" action="{% url 'follow_author' author.id %}">
-                                            {% csrf_token %}
-                                            {% if author.is_following %}
-                                            <button type="submit" class="btn btn-outline btn-sm">Unfollow</button>
-                                            {% elif author.has_pending_request %}
-                                            <button type="submit" class="btn btn-outline btn-sm">Cancel Request</button>
-                                            {% else %}
-                                            <button type="submit" class="btn btn-primary btn-sm">Follow</button>
-                                            {% endif %}
-                                        </form>
-                                    {% elif current_author and author.id == current_author.id %}
-                                        <span class="card-count-badge">You</span>
-                                    {% else %}
-                                        <span style="color: var(--text-secondary);">-</span>
-                                    {% endif %}
-                                </td>
-                            </tr>
-                            {% empty %}
-                            <tr><td colspan="5" class="admin-table-empty">No authors match your filters.</td></tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-
-                {% if authors_page.paginator.num_pages > 1 %}
-                <div style="display:flex; gap:8px; align-items:center; justify-content:flex-end; padding: 16px;">
-                    {% if authors_page.has_previous %}
-                    <a class="btn btn-outline btn-sm" href="?q={{ q|urlencode }}&host={{ selected_host|urlencode }}&page={{ authors_page.previous_page_number }}">Previous</a>
-                    {% endif %}
-                    <span style="color: var(--text-secondary);">Page {{ authors_page.number }} of {{ authors_page.paginator.num_pages }}</span>
-                    {% if authors_page.has_next %}
-                    <a class="btn btn-outline btn-sm" href="?q={{ q|urlencode }}&host={{ selected_host|urlencode }}&page={{ authors_page.next_page_number }}">Next</a>
+                
+                <div class="author-actions">
+                    {% if author.can_follow %}
+                        <form method="post" action="{% url 'follow_author' author.id %}">
+                            {% csrf_token %}
+                            {% if author.is_following %}
+                                <button type="submit" class="btn btn-outline btn-sm">Unfollow</button>
+                            {% elif author.has_pending_request %}
+                                <button type="submit" class="btn btn-outline btn-sm">Cancel Request</button>
+                            {% else %}
+                                <button type="submit" class="btn btn-primary btn-sm">Follow</button>
+                            {% endif %}
+                        </form>
+                    {% elif current_author and author.id == current_author.id %}
+                        <span style="color: var(--text-secondary); font-size: 0.9em;">You</span>
                     {% endif %}
                 </div>
-                {% endif %}
             </div>
-        </main>
+            {% empty %}
+            <div style="text-align: center; color: var(--text-secondary); padding: var(--space-xl) 0;">
+                No authors found matching your search.
+            </div>
+            {% endfor %}
+        </div>
+        
     </div>
     <script src="{% static 'js/theme.js' %}"></script>
 </body>
