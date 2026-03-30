@@ -58,6 +58,22 @@ def get_entry_fqid(entry, request):
     return f"{base_url}/api/authors/{entry.author.id}/entries/{entry.uuid}"
 
 
+def _entry_web_permalink(entry, request):
+    """
+    Spec-style HTML permalink for an entry (comment.web, comments collection web).
+    Prefer the entry id URL's host so remote entries show the source node's path.
+    """
+    if entry and entry.fqid:
+        try:
+            parsed = urlparse(str(entry.fqid))
+            if parsed.scheme and parsed.netloc:
+                return f"{parsed.scheme}://{parsed.netloc}/authors/{entry.author.id}/entries/{entry.uuid}/"
+        except Exception:
+            pass
+    base_url = get_base_url(request)
+    return f"{base_url}/authors/{entry.author.id}/entries/{entry.uuid}/"
+
+
 def get_comment_fqid(comment, request):
     """Get FQID for a comment"""
     return comment.id  # Already stored as FQID
@@ -404,11 +420,9 @@ def serialize_like(like, request):
 
 def serialize_comment(comment, request, include_likes=True):
     """Serialize comment to API format with optional embedded likes collection."""
-    base_url = get_base_url(request)
-
     author_obj = serialize_author(comment.author, request)
 
-    entry_web = f"{base_url}/authors/{comment.entry.author.id}/entries/{comment.entry.uuid}/"
+    entry_web = _entry_web_permalink(comment.entry, request)
     result = {
         "type": "comment",
         "author": author_obj,
@@ -423,7 +437,12 @@ def serialize_comment(comment, request, include_likes=True):
     if include_likes and comment.fqid:
         caliases = _comment_like_object_fqid_aliases(comment, request)
         result["likes"] = _build_likes_response(
-            comment.fqid, request, page=1, size=50, object_fqids=caliases or [comment.fqid]
+            comment.fqid,
+            request,
+            page=1,
+            size=50,
+            object_fqids=caliases or [comment.fqid],
+            collection_web=entry_web,
         )
     return result
 
@@ -432,6 +451,42 @@ def get_requesting_author(request):
     if request.user.is_authenticated and hasattr(request.user, 'author') and request.user.author:
         return request.user.author
     return None
+
+
+def _resolve_comment_for_author(author, serial_encoded):
+    """Resolve a comment by spec COMMENT_SERIAL: full FQID, UUID pk, or tail after /commented/."""
+    raw = unquote(str(serial_encoded or "")).strip().rstrip("/")
+    if not raw:
+        return None
+    c = Comment.objects.filter(author=author, fqid=raw).first()
+    if c:
+        return c
+    try:
+        u = uuid.UUID(raw)
+        return Comment.objects.filter(author=author, pk=u).first()
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return Comment.objects.filter(author=author, fqid__endswith=f"/commented/{raw}").first()
+
+
+def _json_response_readable_comment(request, comment):
+    """Shared GET comment visibility rules (matches get_single_comment)."""
+    entry = comment.entry
+    if entry.visibility == "DELETED":
+        return JsonResponse({"error": "Comment not found"}, status=404)
+    requesting_author = get_authenticated_author(request)
+    requesting_node = get_authenticated_node(request)
+    if not (requesting_author or requesting_node):
+        return JsonResponse({"error": "Unauthorized"}, status=401)
+    if entry.visibility == "FRIENDS":
+        if requesting_node:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        comments_qs = Comment.objects.filter(pk=comment.pk)
+        if not can_access_friends_only_comments(requesting_author, entry, comments_qs, request):
+            return JsonResponse({"error": "Forbidden"}, status=403)
+    return JsonResponse(serialize_comment(comment, request))
 
 
 def can_access_friends_only_comments(requester, entry, comments_qs, request):
@@ -1239,11 +1294,36 @@ def get_entry_likes(request, author_serial, entry_serial):
         entry_fqid = entry.fqid or get_entry_fqid(entry, request)
         page = int(request.GET.get('page', 1))
         size = int(request.GET.get('size', 50))
-        base_url = get_base_url(request)
-        collection_web = f"{base_url}/entry/{entry.uuid}/"
+        collection_web = _entry_web_permalink(entry, request)
         return JsonResponse(
             _build_likes_response(
                 entry_fqid,
+                request,
+                page=page,
+                size=size,
+                collection_web=collection_web,
+                entry=entry,
+            )
+        )
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@api_view(['GET'])
+def get_entry_likes_by_fqid(request, entry_fqid):
+    """GET /api/entries/{ENTRY_FQID}/likes — same aggregation as .../authors/.../entries/.../likes."""
+    try:
+        fqid = unquote(str(entry_fqid or "")).strip().rstrip("/")
+        entry = _resolve_entry_from_fqid(fqid, request)
+        if not entry or entry.visibility == "DELETED":
+            return JsonResponse({"error": "Entry not found"}, status=404)
+        entry_fqid_resolved = entry.fqid or get_entry_fqid(entry, request)
+        page = int(request.GET.get('page', 1))
+        size = int(request.GET.get('size', 50))
+        collection_web = _entry_web_permalink(entry, request)
+        return JsonResponse(
+            _build_likes_response(
+                entry_fqid_resolved,
                 request,
                 page=page,
                 size=size,
@@ -1357,6 +1437,7 @@ def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded
         page = int(request.GET.get('page', 1))
         size = int(request.GET.get('size', 50))
         caliases = _comment_like_object_fqid_aliases(comment, request)
+        collection_web = _entry_web_permalink(comment.entry, request)
         return JsonResponse(
             _build_likes_response(
                 comment.fqid,
@@ -1364,6 +1445,7 @@ def get_comment_likes(request, author_serial, entry_serial, comment_fqid_encoded
                 page=page,
                 size=size,
                 object_fqids=caliases or [comment_fqid],
+                collection_web=collection_web,
             )
         )
     except Exception as e:
@@ -1479,6 +1561,30 @@ def get_single_like_by_uuid_suffix(request, author_serial, like_uuid):
         if not like:
             return JsonResponse({"error": "Like not found"}, status=404)
         if like.author.id != author.id:
+            return JsonResponse({"error": "Forbidden"}, status=403)
+        return JsonResponse(serialize_like(like, request))
+    except Exception as e:
+        return JsonResponse({"error": str(e)}, status=500)
+
+
+@api_view(['GET'])
+def get_like_by_global_fqid(request, like_fqid):
+    """GET /api/liked/{LIKE_FQID} — like owner or authenticated node."""
+    try:
+        raw = unquote(str(like_fqid or "")).strip().rstrip("/")
+        if not raw:
+            return JsonResponse({"error": "Invalid like ID"}, status=400)
+        like = Like.objects.filter(fqid=raw).first()
+        if not like:
+            like = Like.objects.filter(fqid__endswith=raw).first()
+        if not like:
+            return JsonResponse({"error": "Like not found"}, status=404)
+        if get_authenticated_node(request):
+            return JsonResponse(serialize_like(like, request))
+        requesting_author = get_authenticated_author(request)
+        if not requesting_author:
+            return JsonResponse({"error": "Unauthorized"}, status=401)
+        if like.author.id != requesting_author.id:
             return JsonResponse({"error": "Forbidden"}, status=403)
         return JsonResponse(serialize_like(like, request))
     except Exception as e:
@@ -3351,14 +3457,14 @@ def get_entry_comments(request, author_serial, entry_serial):
     except EmptyPage:
         page_obj = paginator.page(paginator.num_pages)
 
-    base_url = get_base_url(request)
-    entry_fqid = f"{base_url}/api/authors/{author.id}/entries/{entry.uuid}"
-    entry_web = f"{base_url}/authors/{author.id}/entries/{entry.uuid}"
-    
+    ef = get_entry_fqid(entry, request)
+    entry_web = _entry_web_permalink(entry, request)
+    comments_id = f"{_normalize_fqid_url(ef)}/comments"
+
     return JsonResponse({
         "type": "comments",
         "web": entry_web,
-        "id": f"{entry_fqid}/comments",
+        "id": comments_id,
         "page_number": page_obj.number,
         "size": page_size,
         "count": paginator.count,
@@ -3454,14 +3560,14 @@ def get_entry_comments_by_fqid(request, entry_fqid):
     except EmptyPage:
         page_obj = paginator.page(paginator.num_pages)
 
-    base_url = get_base_url(request)
-    entry_web = f"{base_url}/authors/{entry.author.id}/entries/{entry.uuid}"
-    comment_id = f"{base_url}/api/authors/{entry.author.id}/entries/{entry.uuid}/comments"
+    ef = get_entry_fqid(entry, request)
+    entry_web = _entry_web_permalink(entry, request)
+    comments_id = f"{_normalize_fqid_url(ef)}/comments"
 
     return JsonResponse({
         "type": "comments",
         "web": entry_web,
-        "id": comment_id,
+        "id": comments_id,
         "page_number": page_obj.number,
         "size": page_size,
         "count": paginator.count,
@@ -3541,22 +3647,30 @@ def get_single_comment(request, author_serial, entry_serial, comment_fqid_encode
         comment.delete()
         return JsonResponse({"message": "Comment deleted"}, status=200)
 
-    requesting_author = get_authenticated_author(request)
-    requesting_node = get_authenticated_node(request)
+    return _json_response_readable_comment(request, comment)
 
-    if not (requesting_author or requesting_node):
-        return JsonResponse({"error": "Unauthorized"}, status=401)
 
-    if entry.visibility == "FRIENDS":
-        if requesting_node:
-            return JsonResponse({"error": "Forbidden"}, status=403)
-        if not requesting_author:
-            return JsonResponse({"error": "Unauthorized"}, status=401)
-        comments_qs = Comment.objects.filter(pk=comment.pk)
-        if not can_access_friends_only_comments(requesting_author, entry, comments_qs, request):
-            return JsonResponse({"error": "Forbidden"}, status=403)
+@api_view(['GET'])
+def get_single_comment_by_commented_serial(request, author_serial, comment_serial):
+    """GET /api/authors/{AUTHOR_SERIAL}/commented/{COMMENT_SERIAL}"""
+    author = get_object_or_404(Author, id=author_serial)
+    comment = _resolve_comment_for_author(author, comment_serial)
+    if not comment:
+        return JsonResponse({"error": "Comment not found"}, status=404)
+    return _json_response_readable_comment(request, comment)
 
-    return JsonResponse(serialize_comment(comment, request))
+
+@api_view(['GET'])
+def get_comment_by_global_fqid(request, comment_fqid):
+    """GET /api/commented/{COMMENT_FQID}"""
+    raw = unquote(str(comment_fqid or "")).strip().rstrip("/")
+    if not raw:
+        return JsonResponse({"error": "Invalid comment ID"}, status=400)
+    comment = Comment.objects.filter(fqid=raw).first()
+    if not comment:
+        return JsonResponse({"error": "Comment not found"}, status=404)
+    return _json_response_readable_comment(request, comment)
+
 
 @swagger_auto_schema(
     method='get',
