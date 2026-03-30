@@ -172,7 +172,7 @@ def _get_entry_like_counts(request, entries):
         fqid_to_uuid[fqid] = str(e.uuid)
     from django.db.models import Count
     fqids = list(fqid_to_uuid.keys())
-    counts = dict(Like.objects.filter(object__in=fqids).values('object').annotate(c=Count('id')).values_list('object', 'c'))
+    counts = dict(Like.objects.filter(object_fqid__in=fqids).values('object_fqid').annotate(c=Count('uuid')).values_list('object_fqid', 'c'))
     return {fqid_to_uuid[fqid]: counts.get(fqid, 0) for fqid in fqids}
 
 
