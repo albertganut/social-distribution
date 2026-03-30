@@ -459,7 +459,7 @@ def admin_dashboard_view(request):
 
         posts_count = Entry.objects.filter(author=author).exclude(visibility="DELETED").count()
         comments_by_count = Comment.objects.filter(author_id=author.id).count()
-        comments_on_count = Comment.objects.filter(entry_local__author=author).count()
+        comments_on_count = Comment.objects.filter(entry__author=author).count()
         followers_count = Follow.objects.filter(followee_fqid=author.fqid).count() if author.fqid else 0
         following_count = Follow.objects.filter(follower_fqid=author.fqid).count() if author.fqid else 0
         likes_given = Like.objects.filter(author_id=author.id).count()

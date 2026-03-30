@@ -298,7 +298,7 @@
                                     {% endfor %}
                                 </div>
                             {% endif %}
-                            {% if entry.content %}
+                            {% if entry.content and not entry.is_image_entry %}
                                 <div class="profile-entry-text">
                                     {{ entry.content|render_markdown:entry.content_type }}
                                 </div>
