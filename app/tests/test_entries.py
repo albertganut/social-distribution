@@ -5,7 +5,7 @@ from django.test import TestCase, Client
 from django.contrib.auth.models import User
 from django.urls import reverse
 
-from app.models import Author, Entry, Follow, Like
+from app.models import Author, Entry, Follow, Like, Comment
 
 
 class EntriesAPITestCase(TestCase):
@@ -429,3 +429,56 @@ class InboxEntryResyncTestCase(TestCase):
         resolved = _resolve_entry_from_fqid(local_style, request)
         self.assertIsNotNone(resolved)
         self.assertEqual(resolved.pk, entry.pk)
+
+    def test_inbox_entry_ingests_nested_comments_and_likes(self):
+        from app.api_views import handle_inbox_entry
+        from django.test import RequestFactory
+
+        payload = self._base_entry_payload()
+        payload["comments"] = {
+            "type": "comments",
+            "src": [
+                {
+                    "type": "comment",
+                    "id": f"{self.remote_author_fqid}/commented/21",
+                    "author": self.author_payload,
+                    "comment": "nested",
+                    "contentType": "text/plain",
+                    "published": "2024-01-01T12:30:00Z",
+                    "entry": self.entry_fqid,
+                    "likes": {
+                        "type": "likes",
+                        "src": [
+                            {
+                                "type": "like",
+                                "id": f"{self.remote_author_fqid}/liked/17",
+                                "author": self.author_payload,
+                                "published": "2024-01-01T12:35:00Z",
+                                "object": f"{self.remote_author_fqid}/commented/21",
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+        payload["likes"] = {
+            "type": "likes",
+            "src": [
+                {
+                    "type": "like",
+                    "id": f"{self.remote_author_fqid}/liked/18",
+                    "author": self.author_payload,
+                    "published": "2024-01-01T12:40:00Z",
+                    "object": self.entry_fqid,
+                }
+            ],
+        }
+
+        rf = RequestFactory()
+        req = rf.post("/api/authors/x/inbox", HTTP_HOST="testserver")
+        handle_inbox_entry(self.follower_author, payload, req)
+
+        self.assertTrue(Entry.objects.filter(fqid=self.entry_fqid).exists())
+        self.assertTrue(Comment.objects.filter(fqid=f"{self.remote_author_fqid}/commented/21").exists())
+        self.assertTrue(Like.objects.filter(fqid=f"{self.remote_author_fqid}/liked/17").exists())
+        self.assertTrue(Like.objects.filter(fqid=f"{self.remote_author_fqid}/liked/18").exists())

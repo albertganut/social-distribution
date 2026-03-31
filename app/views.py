@@ -200,6 +200,38 @@ def entry_detail(request, pk):
         pk=pk
     )
 
+    # For remote-origin entries, pull latest canonical payload before rendering.
+    # This keeps local read views in sync when the source node mutates nested
+    # comments/likes without inbox fanout of a new entry object.
+    try:
+        entry_fqid = (entry.fqid or "").strip().rstrip("/")
+        if entry_fqid:
+            local_api_host = _normalize_host(f"{request.scheme}://{request.get_host()}/api/")
+            entry_api_host = _normalize_host(entry_fqid)
+            if entry_api_host and entry_api_host != local_api_host:
+                node = get_node_for_host(entry_api_host)
+                node_password = node.get_password_for_outbound() if node else None
+                if node and node_password:
+                    import requests
+                    resp = requests.get(
+                        entry_fqid,
+                        headers={"Accept": "application/json"},
+                        auth=(node.username, node_password),
+                        timeout=12,
+                    )
+                    if resp.status_code in (200, 201):
+                        payload = resp.json() if resp.content else {}
+                        if isinstance(payload, dict) and str(payload.get("type", "")).lower() == "entry":
+                            from app.api_views import handle_inbox_entry
+                            recipient = request.user.author if request.user.is_authenticated and getattr(request.user, "author", None) else entry.author
+                            handle_inbox_entry(recipient, payload, request)
+                            entry = get_object_or_404(
+                                Entry.objects.select_related('author', 'author__user').prefetch_related('entry_images'),
+                                pk=pk
+                            )
+    except Exception:
+        logger.exception("entry_detail: remote entry refresh failed for pk=%s", pk)
+
     # deleted entries are never visible
     if entry.visibility == 'DELETED':
         return HttpResponseForbidden("Entry deleted")
