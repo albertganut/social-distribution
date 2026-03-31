@@ -1071,6 +1071,39 @@ def handle_inbox_entry(recipient_author, entry_obj, request=None):
         Entry.objects.create(**create_kw)
         logger.debug(f"Created new entry {entry_fqid}")
 
+    # Optional nested collections (MidnightBlue-style payloads):
+    # ingest comments and likes contained in the entry representation.
+    # Without a request context we skip these to preserve callsites/tests that pass request=None.
+    if request is None:
+        return
+
+    comments_block = entry_obj.get("comments")
+    if isinstance(comments_block, dict):
+        comment_items = comments_block.get("src")
+        if isinstance(comment_items, list):
+            for c in comment_items:
+                if not isinstance(c, dict):
+                    continue
+                if not c.get("entry"):
+                    c["entry"] = entry_fqid
+                handle_inbox_comment(recipient_author, c, request)
+
+                nested_likes = c.get("likes")
+                if isinstance(nested_likes, dict):
+                    nested_like_items = nested_likes.get("src")
+                    if isinstance(nested_like_items, list):
+                        for l in nested_like_items:
+                            if isinstance(l, dict):
+                                handle_inbox_like(recipient_author, l, request)
+
+    likes_block = entry_obj.get("likes")
+    if isinstance(likes_block, dict):
+        like_items = likes_block.get("src")
+        if isinstance(like_items, list):
+            for l in like_items:
+                if isinstance(l, dict):
+                    handle_inbox_like(recipient_author, l, request)
+
 def handle_inbox_follow(author, follow_obj, request):
     """Handle incoming follow request in inbox"""
 
