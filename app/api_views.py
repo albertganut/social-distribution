@@ -11,7 +11,7 @@ from django.utils import timezone
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from .models import Author, Entry, Comment, Like, Follow, FollowRequest
+from .models import Author, Entry, EntryImage, Comment, Like, Follow, FollowRequest
 from urllib.parse import unquote
 from rest_framework.decorators import api_view, authentication_classes
 from drf_yasg.utils import swagger_auto_schema
@@ -61,6 +61,69 @@ def _normalize_base64_content(raw_content):
 
     # base64 shouldnt contain whitespace; remove it to be tolerant of formatting.
     return "".join(s.split())
+
+
+def _normalize_inbox_content_type(raw):
+    """
+    Map common remote variants (e.g. image/png without ;base64) to our CONTENT_TYPES values.
+    unknown values fall through to text/plain (same as legacy inbox behavior).
+    """
+    valid = {c[0] for c in Entry.CONTENT_TYPES}
+    if raw is None or not isinstance(raw, str):
+        return Entry.TEXT_PLAIN
+    s = raw.strip()
+    if s in valid:
+        return s
+    low = s.split(";")[0].strip().lower()
+    if low == "image/png":
+        return Entry.IMAGE_PNG
+    if low in ("image/jpeg", "image/jpg"):
+        return Entry.IMAGE_JPEG
+    return Entry.TEXT_PLAIN
+
+def _normalize_inbox_visibility(raw):
+    """Accept aliases such as FRIENDS_ONLY used by other nodes."""
+    choices = {v[0] for v in Entry.VISIBILITY_CHOICES}
+    if raw is None or not isinstance(raw, str):
+        return "PUBLIC"
+    v = raw.strip().upper().replace("-", "_")
+    if v == "FRIENDS_ONLY":
+        return "FRIENDS"
+    if v in choices:
+        return v
+    return "PUBLIC"
+
+def _ingest_inbox_entry_images(entry, entry_obj):
+    """
+    Optional \"images\" list from remote serialization (same shape as serialize_entry for_remote).
+    if \"images\" is present and is a list, replace supplementary EntryImage rows.
+    """
+    if "images" not in entry_obj:
+        return
+    images = entry_obj.get("images")
+    if not isinstance(images, list):
+        return
+    entry.entry_images.all().delete()
+    for idx, item in enumerate(images):
+        if not isinstance(item, dict):
+            continue
+        ct = item.get("contentType") or item.get("content_type")
+        raw = item.get("content", "") or ""
+        ct_norm = _normalize_inbox_content_type(ct)
+        if ct_norm not in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG):
+            continue
+        if isinstance(raw, str):
+            data = _normalize_base64_content(raw)
+        else:
+            data = ""
+        if not data:
+            continue
+        EntryImage.objects.create(
+            entry=entry,
+            image_data=data,
+            image_content_type=ct_norm,
+            order=idx,
+        )
 
 def get_author_fqid(author, request):
     """Get FQID for an author"""
@@ -1025,20 +1088,24 @@ def handle_inbox_entry(recipient_author, entry_obj, request=None):
     except (ValueError, AttributeError):
         published_dt = timezone.now()
 
-    visibility = entry_obj.get("visibility", "PUBLIC")
-    if visibility not in [v[0] for v in Entry.VISIBILITY_CHOICES]:
-        visibility = "PUBLIC"
-
-    content_type = entry_obj.get("contentType", Entry.TEXT_PLAIN)
-    if content_type not in [c[0] for c in Entry.CONTENT_TYPES]:
-        content_type = Entry.TEXT_PLAIN
+    visibility = _normalize_inbox_visibility(entry_obj.get("visibility", "PUBLIC"))
+    content_type = _normalize_inbox_content_type(entry_obj.get("contentType", Entry.TEXT_PLAIN))
 
     # check if entry already exists - update if so (handles edits and deletes)
     existing = Entry.objects.filter(fqid=entry_fqid).first()
+    if "content" in entry_obj:
+        content_val = entry_obj.get("content") or ""
+        if content_type in (Entry.IMAGE_PNG, Entry.IMAGE_JPEG) and isinstance(content_val, str):
+            content_val = _normalize_base64_content(content_val)
+    elif existing:
+        content_val = existing.content
+    else:
+        content_val = ""
+
     if existing:
         existing.title = entry_obj.get("title", existing.title)
         existing.description = entry_obj.get("description", existing.description)
-        existing.content = entry_obj.get("content", existing.content)
+        existing.content = content_val
         existing.content_type = content_type
         existing.visibility = visibility
         existing.published = published_dt
@@ -1050,7 +1117,7 @@ def handle_inbox_entry(recipient_author, entry_obj, request=None):
             author=entry_author,
             title=entry_obj.get("title", ""),
             description=entry_obj.get("description", ""),
-            content=entry_obj.get("content", ""),
+            content=content_val,
             content_type=content_type,
             visibility=visibility,
             published=published_dt,
@@ -1070,6 +1137,10 @@ def handle_inbox_entry(recipient_author, entry_obj, request=None):
                 )
         Entry.objects.create(**create_kw)
         logger.debug(f"Created new entry {entry_fqid}")
+
+    stored = Entry.objects.filter(fqid=entry_fqid).first()
+    if stored:
+        _ingest_inbox_entry_images(stored, entry_obj)
 
     # Optional nested collections (MidnightBlue-style payloads):
     # ingest comments and likes contained in the entry representation.
@@ -1465,14 +1536,14 @@ def _delete_like_and_fanout_unlike(existing, request):
     operation_description=(
         "Receive ActivityStreams items in an author's inbox. Used for node-to-node federation.\n\n"
         "**Authentication:** Remote nodes must use HTTP Basic Auth (node credentials). Local requests may use session.\n\n"
-        "**Accepted types:** `comment`, `entry`, `follow`, `like` / `Like`, `unlike` (remove like: `id`=like FQID, or `object`+`actor` string / `author`), `delete` (remove comment; `object`=comment FQID, `actor`=author object).\n\n"
+        "**Accepted types:** `comment`, `entry` / `post` (remote term), `follow`, `like` / `Like`, `unlike` (remove like: `id`=like FQID, or `object`+`actor` string / `author`), `delete` (remove comment; `object`=comment FQID, `actor`=author object).\n\n"
         "**Payload format:** Varies by type. See examples. Each type has a different required structure."
     ),
     request_body=openapi.Schema(
         type=openapi.TYPE_OBJECT,
         required=['type'],
         properties={
-            'type': openapi.Schema(type=openapi.TYPE_STRING, description='comment, entry, follow, like, unlike, delete'),
+            'type': openapi.Schema(type=openapi.TYPE_STRING, description='comment, entry, post, follow, like, unlike, delete'),
         },
         example={
             "type": "comment",
@@ -1519,7 +1590,7 @@ def inbox(request, author_serial):
     if not item_type:
         return JsonResponse({"error": "Missing type field"}, status=400)
     
-    if item_type == "entry":
+    if isinstance(item_type, str) and item_type.lower() in ("entry", "post"):
         handle_inbox_entry(author, data, request)
         return JsonResponse({"message": "Entry received"}, status=200)
 
