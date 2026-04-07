@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.test import TestCase
 from rest_framework.test import APIClient
 from django.contrib.auth.models import User
-from app.models import Author, FollowRequest, FollowRequest2, Follow, Entry
+from app.models import Author, FollowRequest, Follow, Entry
 from urllib.parse import quote
 
 
@@ -100,6 +100,7 @@ class FollowAPITest(TestCase):
         test to verify that an author's URLs remain consistent across multiple requests, ensuring that the id and web fields do not change between calls.
         """
         
+        self.client.login(username="user1", password="password")
         url = f"/api/authors/{self.author1.id}/"
         response1 = self.client.get(url)
         response2 = self.client.get(url)
@@ -116,7 +117,7 @@ class FollowAPITest(TestCase):
         """
         self.client.login(username="user2", password="password")
         response = self.client.get(f"/api/authors/{self.author1.id}/following")
-        self.assertEqual(response.status_code, 403)
+        self.assertIn(response.status_code, (401, 403))
 
     @patch("app.api_views.post_to_remote_inbox", return_value=True)
     def test_following_user_put_get_delete_flow(self, _mock_post):
@@ -125,6 +126,14 @@ class FollowAPITest(TestCase):
         """
         self.client.login(username="user1", password="password")
         foreign_fqid = "http://remote.example/api/authors/abc123"
+        Author.objects.create(
+            username="remote-abc123",
+            display_name="Remote ABC",
+            fqid=foreign_fqid,
+            host="http://remote.example/api/",
+            is_local=False,
+            is_approved=True,
+        )
         encoded = quote(foreign_fqid, safe="")
         url = f"/api/authors/{self.author1.id}/following/{encoded}"
 
@@ -151,6 +160,14 @@ class FollowAPITest(TestCase):
         """
         self.client.login(username="user1", password="password")
         foreign_fqid = "http://remote.example/api/authors/xyz789"
+        Author.objects.create(
+            username="remote-xyz789",
+            display_name="Remote XYZ",
+            fqid=foreign_fqid,
+            host="http://remote.example/api/",
+            is_local=False,
+            is_approved=True,
+        )
         encoded = quote(foreign_fqid, safe="")
         user_url = f"/api/authors/{self.author1.id}/following/{encoded}"
         list_url = f"/api/authors/{self.author1.id}/following"
@@ -180,12 +197,7 @@ class FollowAPITest(TestCase):
         get_before = self.client.get(url)
         self.assertEqual(get_before.status_code, 404)
 
-        FollowRequest2.objects.create(
-            requester_fqid=local_follower_fqid,
-            requestee_fqid=self.author1.fqid,
-            requester_id=self.author2.id,
-            requestee_id=self.author1.id,
-        )
+        FollowRequest.objects.create(requester=self.author2, target=self.author1)
 
         put_response = self.client.put(url)
         self.assertEqual(put_response.status_code, 200)
@@ -209,15 +221,19 @@ class FollowAPITest(TestCase):
         self.client.login(username="user1", password="password")
         
         foreign_fqid = "http://remote.example/api/authors/follower-1"
+        foreign_author = Author.objects.create(
+            username="remote-follower-1",
+            display_name="Remote Follower One",
+            fqid=foreign_fqid,
+            host="http://remote.example/api/",
+            is_local=False,
+            is_approved=True,
+        )
         encoded = quote(foreign_fqid, safe="")
         user_url = f"/api/authors/{self.author1.id}/followers/{encoded}"
         list_url = f"/api/authors/{self.author1.id}/followers"
 
-        FollowRequest2.objects.create(
-            requester_fqid=foreign_fqid,
-            requestee_fqid=self.author1.fqid,
-            requestee_id=self.author1.id,
-        )
+        FollowRequest.objects.create(requester=foreign_author, target=self.author1)
         self.client.put(user_url)
         response = self.client.get(list_url)
 

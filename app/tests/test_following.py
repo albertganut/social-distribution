@@ -79,7 +79,8 @@ class FollowingAPITest(TestCase):
     @patch("app.api_views.post_to_remote_inbox", return_value=True)
     def test_remote_follow_posts_to_remote_author_inbox(self, mock_post):
         self.client.login(username="user1", password="password1")
-        Node.objects.create(host="http://remote.example/api/", username="remote-node")
+        node = Node.objects.create(host="http://remote.example/api/", username="remote-node")
+        node.set_password_encrypted("remote-secret")
 
         foreign_fqid = "http://remote.example/api/authors/abc123"
         url = f"/api/authors/{self.author1.id}/following/{quote(foreign_fqid, safe='')}"

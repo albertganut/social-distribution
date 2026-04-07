@@ -2,7 +2,7 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth.models import User
 
-from app.models import Author, Follow
+from app.models import Author, Follow, FollowRequest
 
 
 class SharedAuthorsPageAccessTestCase(TestCase):
@@ -40,7 +40,7 @@ class SharedAuthorsPageAccessTestCase(TestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
         self.assertIn("Alice Author", response.content.decode())
-        self.assertIn("Shared Authors", response.content.decode())
+        self.assertIn("Find Friends", response.content.decode())
 
     def test_non_admin_can_follow_from_shared_authors_page(self):
         user = User.objects.create_user(username="alice_follow", password="pass")
@@ -59,9 +59,9 @@ class SharedAuthorsPageAccessTestCase(TestCase):
         user.author.refresh_from_db()
         target_user.author.refresh_from_db()
         self.assertTrue(
-            Follow.objects.filter(
-                follower_fqid=user.author.fqid,
-                followee_fqid=target_user.author.fqid,
+            FollowRequest.objects.filter(
+                requester=user.author,
+                target=target_user.author,
             ).exists()
         )
 

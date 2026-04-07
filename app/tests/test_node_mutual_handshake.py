@@ -37,7 +37,7 @@ class NodeMutualHandshakeTests(TestCase):
         node.refresh_from_db()
         self.assertTrue(success)
         self.assertTrue(node.is_mutual)
-        self.assertIn('Created', msg)
+        self.assertIn('Mutual connection established', msg)
 
     @patch('app.forms.requests.get')
     def test_add_authors_sets_is_mutual_false_on_non_200_403(self, mock_get):

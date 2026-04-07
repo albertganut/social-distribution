@@ -1181,7 +1181,12 @@ def handle_inbox_follow(author, follow_obj, request):
     follower_obj = follow_obj.get("actor")
     followee_obj = follow_obj.get("object")
 
-    if not isinstance(follower_obj, dict) or not isinstance(follower_obj, dict):
+    if isinstance(follower_obj, str):
+        follower_obj = {"id": follower_obj}
+    if isinstance(followee_obj, str):
+        followee_obj = {"id": followee_obj}
+
+    if not isinstance(follower_obj, dict) or not isinstance(followee_obj, dict):
         logger.warning("handle_inbox_follow: missing actor or object field")
         return
 
@@ -1199,7 +1204,7 @@ def handle_inbox_follow(author, follow_obj, request):
     follower_author, _ = Author.objects.get_or_create(
         fqid=follower_fqid,
         defaults={
-            "username": follower_obj.get("displayName") or f"remote-{follower_obj.split('/')[-1][:8]}",
+            "username": follower_obj.get("displayName") or f"remote-{follower_fqid.rstrip('/').split('/')[-1][:8]}",
             "display_name": follower_obj.get("displayName"),
             "host": follower_obj.get("host"),
             "profile_image": follower_obj.get("profileImage"),
@@ -1210,19 +1215,20 @@ def handle_inbox_follow(author, follow_obj, request):
         }
     )
 
-    if FollowRequest.objects.filter(requester=follower_author, target=author).exists():
-        logger.debug(f"handle_inbox_follow: follow request already exists from {follower_author} to {followee_obj}")
-        return
-    
     if Follow.objects.filter(follower_fqid=follower_fqid, followee_fqid=followee_fqid).exists():
         logger.debug(f"handle_inbox_follow: {follower_fqid} already follows {followee_fqid}")
         return
     
-    FollowRequest.objects.create(
-        requester=follower_author,
-        target=author,
+    Follow.objects.get_or_create(
+        follower_fqid=follower_fqid,
+        followee_fqid=followee_fqid,
+        defaults={
+            "followee_id": author.id,
+            "follower_id": follower_author.id,
+        },
     )
-    logger.debug(f"Created follow request from {follower_fqid} to {followee_fqid}")
+    FollowRequest.objects.filter(requester=follower_author, target=author).delete()
+    logger.debug(f"Created follow from {follower_fqid} to {followee_fqid}")
 
 @swagger_auto_schema(
     method='post',

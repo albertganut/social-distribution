@@ -35,6 +35,7 @@ class AuthorsAPITest(TestCase):
                 
 
     def test_get_authors_default(self):
+        self.client.login(username="user1", password="password")
         response = self.client.get("/api/authors/")
         self.assertEqual(response.status_code, 200)
 
@@ -44,6 +45,7 @@ class AuthorsAPITest(TestCase):
         self.assertEqual(len(data["authors"]), 5)
 
     def test_get_authors_pagination(self):
+        self.client.login(username="user1", password="password")
         response = self.client.get("/api/authors/?page=2&size=7")
         self.assertEqual(response.status_code, 200)
 
@@ -61,6 +63,7 @@ class AuthorsAPITest(TestCase):
         self.assertEqual(len(data["authors"]), 1)
 
     def test_author_object_structure(self):
+        self.client.login(username="user1", password="password")
         response = self.client.get("/api/authors/")
         data = response.json()
 
@@ -90,6 +93,7 @@ class AuthorsAPITest(TestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_get_single_author(self):
+        self.client.login(username="user1", password="password")
         url = f"/api/authors/{self.author.id}/"
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
@@ -103,6 +107,7 @@ class AuthorsAPITest(TestCase):
         self.assertEqual(data["web"], 'http://testserver/authors/' + str(self.author.id))
 
     def test_get_single_author_by_fqid_identifier(self):
+        self.client.login(username="user1", password="password")
         encoded = quote(f"http://testserver/api/authors/{self.author.id}", safe="")
         url = f"/api/authors/{encoded}/"
         response = self.client.get(url)
